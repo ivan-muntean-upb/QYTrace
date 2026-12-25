@@ -1,0 +1,24 @@
+# Keep the build context small and reproducible: nothing machine-local or
+# downloaded is copied into the image (tools are fetched by `qytrace init`).
+.git
+.github
+.venv
+tools_bin/
+reports/
+logs/
+__pycache__/
+*.pyc
+.pytest_cache/
+.cache/
+.mypy_cache/
+.ruff_cache/
+htmlcov/
+.coverage
+*.sqlite3
+config.local.yaml
+**/*.har
+!src/qytrace/review/demo/visit.har
+**/review.json
+**/review.html
+.env
+*.stale-*

@@ -1,0 +1,74 @@
+# Runtime environment and cache
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+pytest-report.xml
+
+# IDE / local editor state
+.idea/
+.vscode/
+
+# Build and packaging artifacts
+build/
+dist/
+*.egg-info/
+
+# Generated artifacts
+tools_bin/
+!tools_bin/.gitkeep
+reports/
+!reports/.gitkeep
+logs/
+!logs/.gitkeep
+screenshots/
+nuclei-templates/
+
+# Sensitive data
+*.har
+!src/qytrace/review/demo/visit.har
+review.json
+review.html
+.env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
+config.local.yaml
+
+# Secrets and keys — never commit (this is a security tool)
+*.key
+*.pem
+*.pfx
+*.p12
+id_rsa
+id_rsa.*
+id_ed25519
+id_ed25519.*
+*.ovpn
+
+# Local databases
+*.sqlite3
+
+# Local handoff / scratch files
+PROGRESS.md
+test_script
+
+# Local presentation export
+/QYTrace_presentation.pdf
+# The 2.0 presentation, its speech text and the scripts that build them
+/presentation/
+
+# Personal SSH-tunnel launcher (holds the key path + server IP)
+/tunnel.bat
+
+# System files
+.DS_Store
+Thumbs.db
