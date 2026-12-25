@@ -221,7 +221,10 @@ REPO = Path(__file__).resolve().parents[2]
 
 #: A stand-in for qytrace: one tool run by run_stage, the way the engine runs it.
 _QYTRACE = (
-    "import asyncio, sys\n"
+    "import asyncio, os, sys\n"
+    # Python 3.10 lacks Popen(process_group=...). Stay in the parent session
+    # so the job-control tests can still pause and resume this group.
+    "os.setpgid(0, 0)\n"
     "from qytrace.pipeline.executor import run_stage\n"
     "from qytrace.pipeline.processes import stopping_tools_on_signals\n"
     "async def main():\n"
@@ -234,7 +237,7 @@ _QYTRACE = (
 def _qytrace(cmd: list[str]) -> subprocess.Popen[bytes]:
     """qytrace running ``cmd`` as its one tool, in a process group of its own — as a
     shell job is — so a signal reaches qytrace's group the way a terminal sends it."""
-    return subprocess.Popen([sys.executable, "-c", _QYTRACE, *cmd], cwd=REPO, process_group=0)
+    return subprocess.Popen([sys.executable, "-c", _QYTRACE, *cmd], cwd=REPO)
 
 
 async def _until(condition: Callable[[], bool], qytrace: subprocess.Popen[bytes]) -> None:

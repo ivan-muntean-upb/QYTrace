@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import re
 import stat
+import sys
 import tempfile
 from io import TextIOWrapper
 from pathlib import Path
@@ -71,7 +72,7 @@ def _open(path: Path, *, append: bool = False) -> int:
         if append:
             if actual.st_nlink != 1:
                 raise OSError("Cannot append to a shared file.")
-            if os.name == "posix" and actual.st_mode & 0o077:
+            if sys.platform != "win32" and actual.st_mode & 0o077:
                 os.fchmod(fd, 0o600)
     except BaseException:
         os.close(fd)
