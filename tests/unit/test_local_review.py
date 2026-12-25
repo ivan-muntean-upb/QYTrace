@@ -266,7 +266,8 @@ def test_invalid_inputs(args: dict[str, Any]) -> None:
 
 
 @pytest.mark.parametrize(
-    "value", [b'{"log":[],"log":{}}', b'{"a": NaN}', b"[]", b"{", b'["' + b"x" * 1024**2 + b'"]']
+    "value", [b'{"log":[],"log":{}}', b'{"a": NaN}', b"[]", b"{", b'["' + b"x" * 1024**2 + b'"]'],
+    ids=["duplicate-key", "nan", "non-object", "truncated-json", "oversized-sidecar"],
 )
 def test_bad_sidecar(tmp_path: Path, value: bytes) -> None:
     path = tmp_path / "test"
