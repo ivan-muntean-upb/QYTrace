@@ -251,6 +251,11 @@ def test_yaml_and_local_refs(tmp_path: Path) -> None:
         "openapi: 3.1.0\npaths: {}\nexample: [" + "1," * 50001 + "]",
         "[]",
     ],
+    # pytest includes the case ID in PYTEST_CURRENT_TEST. Keep large data out of it.
+    ids=[
+        "duplicate-key", "alias", "custom-tag", "infinity",
+        "multiple-documents", "deep-nesting", "too-many-items", "non-mapping",
+    ],
 )
 def test_bad_yaml_is_safely_rejected(tmp_path: Path, text: str) -> None:
     path = tmp_path / "spec.yml"
