@@ -1,0 +1,29 @@
+{
+  "openapi": "3.1.0",
+  "info": {"title": "Synthetic session", "version": "1.0"},
+  "servers": [{"url": "https://demo.example"}],
+  "paths": {
+    "/profile": {
+      "get": {"responses": {"200": {"description": "Profile retrieved"}}}
+    },
+    "/settings": {
+      "get": {"responses": {"200": {"$ref": "#/components/responses/Settings"}}}
+    }
+  },
+  "components": {
+    "responses": {
+      "Settings": {
+        "description": "Settings retrieved",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": ["language"],
+              "properties": {"language": {"type": "string"}}
+            }
+          }
+        }
+      }
+    }
+  }
+}

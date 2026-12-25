@@ -1,0 +1,4 @@
+{
+  "events": [{"entry": 2, "kind": "cookie_blocked"}],
+  "permissions": {"camera": "blocked", "microphone": "prompt"}
+}
