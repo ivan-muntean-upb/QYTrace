@@ -88,7 +88,9 @@ ffuf:
 
 rustscan:
   repo: RustScan/RustScan
-  # RustScan publishes zip containers with binaries for different OSes/architectures.
+  # RustScan publishes zip containers with binaries for different OSes/architectures;
+  # the macOS and x64 Linux ones hold a tar.gz with the binary, which the installer
+  # unpacks too.
   asset_patterns:
     - "*x86_64*linux*rustscan*.zip"
     - "*aarch64*linux*rustscan*.zip"
@@ -139,7 +141,8 @@ gowitness:
   interactive_input: {}
 nmap:
   # A local tool: nmap is installed by the user (apt/brew/winget), not
-  # downloaded. The `services` stage of ports-to-vuln runs `nmap -sV` on the
+  # downloaded. On macOS `qytrace init` runs `brew install nmap` for it when
+  # it is missing (src/qytrace/manager/homebrew.py). The `services` stage of ports-to-vuln runs `nmap -sV` on the
   # ports naabu found, for service/version detection.
   source: local
   binary: nmap

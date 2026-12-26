@@ -25,6 +25,7 @@ from qytrace.exceptions import (
 )
 from qytrace.manager.chromium import ChromiumInstallResult
 from qytrace.manager.github_client import GitHubClient
+from qytrace.manager.homebrew import brew_formula, brew_install, find_brew
 from qytrace.manager.installer import InstallResult, ToolInstaller
 from qytrace.manager.lock import (
     LOCK_NAME,
@@ -256,10 +257,34 @@ class ToolManager:
             found = find_in_path(spec.binary or name)
             if found:
                 return Path(found)
+            if self._homebrew(name) is not None:
+                raise ToolNotFoundError(
+                    f"{name} is not installed — run `qytrace init {name}` to install it with Homebrew"
+                )
             raise ToolNotFoundError(
                 f"{name} is a local tool and is not on PATH — install it with your package manager (apt/brew/winget)"
             )
         return ensure_binary(self.settings.tools_dir, name, spec.binary)
+
+    def _homebrew(self, name: str) -> tuple[str, str] | None:
+        """``brew`` and the formula it installs a ``source: local`` tool from. ``None`` off
+        macOS, without Homebrew, for a tool with its own ``path``, and for any other tool."""
+        spec = self.registry.get(name)
+        if spec is None or not spec.is_local or spec.path:
+            return None
+        formula = brew_formula(spec.binary or name, self.mapping)
+        brew = find_brew() if formula is not None else None
+        return (brew, formula) if brew is not None and formula is not None else None
+
+    def fetchable(self, name: str) -> bool:
+        """True when QYTrace installs ``name`` itself: a github tool, or a local one with
+        a Homebrew formula here and no copy on PATH (that copy would be the one used)."""
+        spec = self.registry.get(name)
+        if spec is None:
+            return False
+        if not spec.is_local:
+            return True
+        return self._homebrew(name) is not None and find_in_path(spec.binary or name) is None
 
     def install_state(self, name: str) -> dict[str, str] | None:
         """Return the recorded install metadata (binary/version/os/arch) or ``None``."""
@@ -304,13 +329,12 @@ class ToolManager:
         and no network is touched — when the locked version is already installed
         from the locked archive (the install state records both). A pre-lock
         install has no recorded hash, so it is re-downloaded once and verified.
-        ``force`` re-downloads (and re-verifies) regardless.
+        ``force`` re-downloads (and re-verifies) regardless. A local tool Homebrew
+        installs is not pinned, and never reinstalled.
         """
         spec = self.registry.require(name)
         if spec.is_local:
-            raise QYTraceError(
-                f"{name} is a local tool — install it with your package manager (apt/brew/winget), not via qytrace"
-            )
+            return self._install_with_homebrew(spec)
         entry = self.locked(name)
         asset = entry.assets.get(self.mapping.label)
         if asset is None:
@@ -344,10 +368,24 @@ class ToolManager:
         )
         return result
 
+    def _install_with_homebrew(self, spec: ToolSpec) -> InstallResult:
+        homebrew = self._homebrew(spec.name)
+        if homebrew is None:
+            raise QYTraceError(
+                f"{spec.name} is a local tool — install it with your package manager (apt/brew/winget), not via qytrace"
+            )
+        brew, formula = homebrew
+        if self.is_installed(spec.name):
+            return InstallResult(spec, self.binary_path(spec.name), "—", up_to_date=True)
+        version = brew_install(brew, formula)
+        if not self.is_installed(spec.name):  # there, but not linked into Homebrew's bin
+            raise QYTraceError(f"Homebrew has {formula}, but it is not on PATH — run `brew link {formula}`")
+        return InstallResult(spec, self.binary_path(spec.name), version)
+
     def install_all(self) -> list[InstallResult]:
-        """Install every downloadable (github) tool in name order; local tools
-        are the user's to install and are skipped."""
-        return [self.install(name) for name in self.registry.names() if not self.spec(name).is_local]
+        """Install every tool QYTrace can, in name order (:meth:`fetchable`); the other
+        local tools are the user's to install and are skipped."""
+        return [self.install(name) for name in self.registry.names() if self.fetchable(name)]
 
     def install_chromium(self, *, force: bool = False) -> ChromiumInstallResult:
         """Download the portable Chromium gowitness needs into ``tools_bin/``.

@@ -172,11 +172,11 @@ The external httpx program and the Python package of the same name have separate
 
 ### Sources and package formats
 
-- **Local** means QYTrace checks an existing program at its configured path or on PATH. Nmap uses this source. QYTrace does not download it.
+- **Local** means QYTrace checks an existing program at its configured path or on PATH. Nmap uses this source. On macOS `./qytrace init` installs a missing Nmap with [Homebrew](https://brew.sh). Elsewhere QYTrace does not download it.
 - **GitHub** means QYTrace checks the workspace copy under `tools_bin/`. The tool lock records platform-specific release files and their checksums.
 - **System** includes the Python interpreter, uv and applicable companion programs such as Chromium. **Python packages** shows direct runtime dependencies.
 
-The archive reader handles ZIP, TAR and TAR with gzip, bzip2 or XZ compression. TAR with Zstandard requires Python 3.14+ with Zstandard support. Extraction covers one archive layer. DMG, PKG, MSI, 7z, RAR and standalone compressed streams are identified only. File signatures are hints about the format and do not verify the contents.
+The archive reader handles ZIP, TAR and TAR with gzip, bzip2 or XZ compression. TAR with Zstandard requires Python 3.14+ with Zstandard support. Extraction covers one archive layer, plus an inner archive when it is the only file in the package. DMG, PKG, MSI, 7z, RAR and standalone compressed streams are identified only. File signatures are hints about the format and do not verify the contents.
 
 ## Settings
 

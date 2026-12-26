@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import asyncio
 import os
-import shutil
 import sys
 import tempfile
 from collections.abc import Awaitable, Callable
@@ -30,7 +29,7 @@ from typing import Any
 from qytrace.config import Settings
 from qytrace.exceptions import ExecutionError, ToolNotFoundError
 from qytrace.logging import get_logger
-from qytrace.manager import ToolManager
+from qytrace.manager import ToolManager, find_in_path
 from qytrace.pipeline.context import (
     SessionContext,
     check_stage_files,
@@ -216,7 +215,7 @@ class PipelineEngine:
     def build_tool(self, name: str) -> BaseTool:
         spec = self.tool_manager.spec(name)
         for dep in spec.check_deps if self.report_missing_deps else ():
-            if shutil.which(dep) is None:
+            if find_in_path(dep) is None:
                 LOG.warning(
                     "%s works best with `%s`, which was not found on PATH — %s.",
                     name,

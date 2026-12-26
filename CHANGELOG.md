@@ -26,9 +26,18 @@ the section gets a number and a date, and a GitHub release publishes it to PyPI.
   redirect location, content type; nuclei — extracted results, matcher name, protocol,
   IP, the curl command; nmap — CPE, extra info, OS type, TLS tunnel, IP; ffuf — the word,
   words/lines, content type; gitleaks — line, author, date, fingerprint.
+- On macOS `qytrace init` installs nmap with `brew install nmap` when it is missing
+  and Homebrew is there.
 
 ### Fixed
 
+- RustScan did not install on macOS or x64 Linux ("Expected program not found after
+  extraction"). Its release zip holds a `tar.gz` with the binary and only the outer
+  layer was unpacked. An archive that is the only file in the package is now unpacked
+  too, under the same path and size checks.
+- On macOS a tool installed with Homebrew or MacPorts was reported missing when
+  their directory was not in `PATH`, as under cron (`qytrace schedule`) or in an app
+  started from the Dock. These directories are now searched after `PATH`.
 - Use private report, session and log files on POSIX systems. Restore the old
   report on write failure by replacing files only after a successful write.
   Refuse linked outputs, conceal API key entry and guard spreadsheet exports

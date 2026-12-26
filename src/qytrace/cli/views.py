@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import shutil
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
@@ -38,7 +37,7 @@ from qytrace.hud import (
     join,
 )
 from qytrace.logging import console
-from qytrace.manager import ToolManager
+from qytrace.manager import ToolManager, find_in_path
 from qytrace.manager.plugins import PluginSet, State
 from qytrace.pipeline.engine import (
     NodeResult,
@@ -589,7 +588,7 @@ def _status_view(
     deps.add_column("dependency", style="tool", no_wrap=True)
     deps.add_column("state", no_wrap=True)
     deps.add_column("detail", ratio=1)
-    deps.add_row(*_dep_row("nmap", shutil.which("nmap"), "rustscan (service/version detection)"))
+    deps.add_row(*_dep_row("nmap", find_in_path("nmap"), "rustscan (service/version detection)"))
     deps.add_row(*_dep_row("chrome/chromium", chrome, "gowitness (screenshots)"))
 
     def flag(value: bool, off: str = "off") -> Text:
