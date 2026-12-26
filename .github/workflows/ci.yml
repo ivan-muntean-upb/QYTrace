@@ -15,15 +15,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Every supported interpreter on Linux; the other two platforms on one
-        # interpreter each, because the OS-specific code (Git Bash lookup and
-        # PE checks on Windows, exec bits and signals on POSIX) is what they
-        # need to exercise, not the Python version.
-        os: [ubuntu-latest]
+        # Exercise each supported interpreter on all three desktop platforms.
+        os: [ubuntu-latest, windows-latest, macos-26-intel]
         python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
+        # Keep the native Apple Silicon check in addition to the Intel matrix.
         include:
-          - os: windows-latest
-            python-version: "3.12"
           - os: macos-latest
             python-version: "3.12"
     steps:
