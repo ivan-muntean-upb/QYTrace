@@ -28,6 +28,8 @@ the section gets a number and a date, and a GitHub release publishes it to PyPI.
   words/lines, content type; gitleaks — line, author, date, fingerprint.
 - On macOS `qytrace init` installs nmap with `brew install nmap` when it is missing
   and Homebrew is there.
+- A local tool that Homebrew installed shows `Homebrew` as its source, not `local`, and
+  its version, also in reports.
 
 ### Fixed
 

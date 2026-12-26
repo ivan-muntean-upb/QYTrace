@@ -103,7 +103,10 @@ def _registered(manager: ToolManager, name: str, used_by: tuple[str, ...]) -> De
         state, reason = "blocked", "File cannot be read"
 
     version = ""
-    if not spec.is_local:
+    if spec.is_local:
+        version = manager.installed_version(name) or ""
+        source = "Homebrew" if version else source
+    else:
         receipt = manager.install_state(name)
         if receipt is None:
             if (root / f".{name}.install.json").exists():

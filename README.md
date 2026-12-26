@@ -172,7 +172,7 @@ The external httpx program and the Python package of the same name have separate
 
 ### Sources and package formats
 
-- **Local** means QYTrace checks an existing program at its configured path or on PATH. Nmap uses this source. On macOS `./qytrace init` installs a missing Nmap with [Homebrew](https://brew.sh). Elsewhere QYTrace does not download it.
+- **Local** means QYTrace checks an existing program at its configured path or on PATH. Nmap uses this source. On macOS `./qytrace init` installs a missing Nmap with [Homebrew](https://brew.sh). Elsewhere QYTrace does not download it. A copy that Homebrew installed is listed as **Homebrew**, with its version.
 - **GitHub** means QYTrace checks the workspace copy under `tools_bin/`. The tool lock records platform-specific release files and their checksums.
 - **System** includes the Python interpreter, uv and applicable companion programs such as Chromium. **Python packages** shows direct runtime dependencies.
 

@@ -14,7 +14,7 @@ from rich.table import Table
 from rich.text import Text
 
 from qytrace import motion, threatintel, vt
-from qytrace.cli.common import _tool_states, _tool_version
+from qytrace.cli.common import _tool_source, _tool_states, _tool_version
 from qytrace.config import Settings
 from qytrace.core.events import (
     MailSummary,
@@ -472,7 +472,7 @@ def _tool_rows(manager: ToolManager, tools_dir: Path, states: list[str] | None =
             name,
             _tool_version(manager, name),
             state,
-            manager.spec(name).repo or "local",
+            _tool_source(manager, name),
             (manager.plugins.origin(name) if manager.plugins is not None else None) or "built-in",
         )
         for name, state in zip(names, states, strict=True)

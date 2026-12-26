@@ -25,7 +25,7 @@ from qytrace.exceptions import (
 )
 from qytrace.manager.chromium import ChromiumInstallResult
 from qytrace.manager.github_client import GitHubClient
-from qytrace.manager.homebrew import brew_formula, brew_install, find_brew
+from qytrace.manager.homebrew import brew_formula, brew_install, brew_version, find_brew
 from qytrace.manager.installer import InstallResult, ToolInstaller
 from qytrace.manager.lock import (
     LOCK_NAME,
@@ -297,6 +297,17 @@ class ToolManager:
             return None
         return state if isinstance(state, dict) else None
 
+    def installed_version(self, name: str) -> str | None:
+        """The version of the copy in use: the one recorded when QYTrace installed it, or
+        for a local tool found on PATH the one Homebrew installed. ``None`` when unknown."""
+        spec = self.registry.get(name)
+        if spec is not None and spec.is_local and not self.fetchable(name):
+            try:
+                return brew_version(self.binary_path(name))
+            except (QYTraceError, OSError):
+                return None
+        return (self.install_state(name) or {}).get("version")
+
     def is_installed(self, name: str) -> bool:
         """Return true when the tool is available to run.
 
@@ -375,12 +386,13 @@ class ToolManager:
                 f"{spec.name} is a local tool — install it with your package manager (apt/brew/winget), not via qytrace"
             )
         brew, formula = homebrew
-        if self.is_installed(spec.name):
-            return InstallResult(spec, self.binary_path(spec.name), "—", up_to_date=True)
-        version = brew_install(brew, formula)
+        up_to_date = self.is_installed(spec.name)
+        if not up_to_date:
+            brew_install(brew, formula)
         if not self.is_installed(spec.name):  # there, but not linked into Homebrew's bin
             raise QYTraceError(f"Homebrew has {formula}, but it is not on PATH — run `brew link {formula}`")
-        return InstallResult(spec, self.binary_path(spec.name), version)
+        version = self.installed_version(spec.name) or "—"
+        return InstallResult(spec, self.binary_path(spec.name), version, up_to_date=up_to_date)
 
     def install_all(self) -> list[InstallResult]:
         """Install every tool QYTrace can, in name order (:meth:`fetchable`); the other
