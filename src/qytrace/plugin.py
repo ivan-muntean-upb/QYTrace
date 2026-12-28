@@ -118,7 +118,7 @@ class BaseTool(ABC):
     buffered: bool = False
 
     #: Whether a tool that surfaces raw secret values should redact them. Set from
-    #: ``Settings.redact_secrets`` by the tool manager; of the built-ins only gitleaks acts on it.
+    #: ``Settings.redact_secrets`` by the tool manager; of the built-ins gitleaks and trufflehog act on it.
     redact_secrets: bool = True
 
     #: What the launcher asks for as this tool's single target.

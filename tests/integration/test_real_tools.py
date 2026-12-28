@@ -12,8 +12,8 @@ real-world break: an adapter that builds a command the actual tool rejects, or
 that expects output the tool does not print. These tests run each genuine binary
 through :func:`qytrace.api.run_tool` — the resolution, command, parsing and record
 model a user gets — against a small web site on this machine, and check the
-records. Nothing leaves the machine, except
-subfinder's queries and, in CI, the download of nuclei's templates.
+records. Nothing leaves the machine, except the lookups of subfinder, urlfinder,
+dnsx and dnstwist and, in CI, the download of nuclei's templates.
 
 A tool that is not installed skips its test; with ``QYTRACE_REQUIRE_TOOLS=1`` (the
 ``tools`` CI workflow) it fails instead, so the tier cannot turn green by skipping.
@@ -41,7 +41,10 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 _REQUIRED = os.environ.get("QYTRACE_REQUIRE_TOOLS") == "1"
 
 _PAGES = {
-    "/": ("text/html", "<html><head><title>Lab Home</title></head><body>hello</body></html>"),
+    "/": ("text/html", "<html><head><title>Lab Home</title></head><body>hello <a href='/about'>about</a></body></html>"),
+    "/about": ("text/html", "<html><head><title>About</title></head><body><script src='/app.js'></script></body></html>"),
+    "/app.js": ("application/javascript", "fetch('/api/v2/items')"),
+    "/api/v2/items": ("application/json", "[]"),
     "/robots.txt": ("text/plain", "User-agent: *\n"),
 }
 
@@ -204,3 +207,42 @@ def test_gowitness_saves_a_screenshot_the_report_shows(settings: Settings, port:
 
 def test_subfinder_accepts_the_command(settings: Settings) -> None:
     _run("subfinder", settings, target="example.com")
+
+
+def test_urlfinder_accepts_the_command(settings: Settings) -> None:
+    # What the web archives answer, and whether they do, is not ours to test.
+    records = _run("urlfinder", settings, target="example.com").result.records
+    assert all("example.com" in record.target for record in records)
+
+
+def test_katana_follows_links_and_scripts(settings: Settings, port: int) -> None:
+    records = _run("katana", settings, target=f"http://127.0.0.1:{port}").result.records
+    found = {record.target.removeprefix(f"http://127.0.0.1:{port}") for record in records}
+    assert {"/about", "/app.js", "/api/v2/items"} <= found
+
+
+def test_alterx_guesses_names_beside_the_known_one(settings: Settings) -> None:
+    records = _run("alterx", settings, target="api.example.com").result.records
+    assert len(records) > 50 and all(record.target.endswith(".example.com") for record in records)
+
+
+def test_dnsx_keeps_the_name_that_exists(settings: Settings) -> None:
+    names = ["github.com", "no-such-name-4f1c.github.com"]
+    records = _run("dnsx", settings, inputs=names).result.records
+    assert [(record.kind, record.target) for record in records] == [("host", "github.com")]
+
+
+def test_trufflehog_finds_a_planted_secret_and_hides_it(settings: Settings, tmp_path: Path) -> None:
+    password = "Tr0ub4dor" + "Horse9"
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "deploy.sh").write_text(f"curl https://admin:{password}@intranet.example.com/api\n", encoding="utf-8")
+    records = _run("trufflehog", settings, target=str(source)).result.records
+    assert [record.kind for record in records] == ["secret"]
+    assert password not in records[0].model_dump_json()
+
+
+@pytest.mark.skipif(not _REQUIRED, reason="looks up several thousand names, which takes about a minute")
+def test_dnstwist_finds_registered_look_alikes(settings: Settings) -> None:
+    records = _run("dnstwist", settings, target="github.com").result.records
+    assert records and "github.com" not in {record.target for record in records}

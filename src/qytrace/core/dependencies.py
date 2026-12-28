@@ -105,7 +105,7 @@ def _registered(manager: ToolManager, name: str, used_by: tuple[str, ...]) -> De
     version = ""
     if spec.is_local:
         version = manager.installed_version(name) or ""
-        source = "Homebrew" if version else source
+        source = manager.source(name)
     else:
         receipt = manager.install_state(name)
         if receipt is None:

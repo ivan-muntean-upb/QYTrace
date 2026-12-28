@@ -119,7 +119,7 @@ def _details(row: Dependency, *, registered: bool) -> None:
     if registered:
         lookup = (
             "Local program only. No archive is downloaded."
-            if row.source in ("local", "Homebrew")
+            if "/" not in row.source and row.source != "GitHub"
             else "Checks the project tools folder and install record."
         )
     table = Table.grid(padding=(0, 2))

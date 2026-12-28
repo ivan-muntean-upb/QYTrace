@@ -14,6 +14,7 @@ import platform
 import re
 import shutil
 import stat
+import sys
 from pathlib import Path
 
 from qytrace.exceptions import (
@@ -22,7 +23,7 @@ from qytrace.exceptions import (
     UnusableExecutableError,
 )
 
-__all__ = ["sha256_hex", "checksum_for", "ensure_binary", "find_in_path", "is_executable"]
+__all__ = ["sha256_hex", "checksum_for", "ensure_binary", "find_in_path", "find_beside_python", "is_executable"]
 
 _HASH_CHUNK = 1 << 20
 
@@ -48,6 +49,12 @@ def find_in_path(cmd: str) -> str | None:
     if found is None and platform.system() == "Darwin":
         found = shutil.which(cmd, path=os.pathsep.join(MAC_BIN_DIRS))
     return found
+
+
+def find_beside_python(cmd: str) -> str | None:
+    """``cmd`` among the programs installed with this Python's packages (dnstwist). The
+    launcher runs QYTrace without activating its environment, so PATH does not have it."""
+    return shutil.which(cmd, path=str(Path(sys.executable).parent))
 
 
 def is_executable(path: Path) -> bool:

@@ -56,7 +56,7 @@ __all__ = [
 LOG = get_logger("plugins")
 
 #: Names qytrace gives records of its own (its post-scan checks): no plugin tool may take one.
-RESERVED = frozenset({"tlscheck", "mailcheck", "takeover", "virustotal"})
+RESERVED = frozenset({"tlscheck", "mailcheck", "takeover", "virustotal", "surface", "forgotten"})
 #: What a tool's name may be.
 TOOL_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 

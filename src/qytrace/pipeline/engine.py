@@ -26,6 +26,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qsl, urlsplit
 
 from qytrace.config import Settings
 from qytrace.exceptions import ExecutionError, ToolNotFoundError
@@ -39,7 +40,7 @@ from qytrace.pipeline.context import (
 )
 from qytrace.pipeline.executor import run_stage, tool_environment
 from qytrace.pipeline.processes import stopping_tools_on_signals
-from qytrace.pipeline.schemas import ToolRecord
+from qytrace.pipeline.schemas import CANDIDATE, ToolRecord
 from qytrace.plugin import BaseTool, ScanControls, ToolContext
 from qytrace.tools.targets import hostname_of, in_scope
 
@@ -76,13 +77,14 @@ class Node:
     ``input_from`` names an *earlier* node's ``stage`` whose targets this node
     consumes; by default a node consumes the immediately preceding node's
     records. Several nodes may read the same upstream stage (e.g. nuclei, ffuf
-    and gowitness all scanning httpx's live hosts).
+    and gowitness all scanning httpx's live hosts), and one node may read several
+    stages: ``input_from=("subdomains", "resolved")`` gives it the targets of both.
     """
 
     tool: str
     stage: str
     max_records: int = 0  # 0 = unlimited
-    input_from: str | None = None
+    input_from: str | tuple[str, ...] | None = None
     #: Per-stage scan controls; each overrides the run-wide control (settings /
     #: CLI) for this stage, and an unset one falls back to it.
     severity: str = ""
@@ -92,6 +94,13 @@ class Node:
     def __post_init__(self) -> None:
         allow = {"-", "_", ".", "/", "\\", ":"}
         self.stage_id = "".join(ch if ch.isalnum() or ch in allow else "_" for ch in self.stage)
+
+    @property
+    def sources(self) -> tuple[str, ...]:
+        """The stages ``input_from`` names, in order; empty when it is unset."""
+        if self.input_from is None:
+            return ()
+        return (self.input_from,) if isinstance(self.input_from, str) else tuple(self.input_from)
 
 
 @dataclass
@@ -131,12 +140,14 @@ class PipelineResult:
 
     nodes: list[NodeResult] = field(default_factory=list)
     records: list[ToolRecord] = field(default_factory=list)
+    #: What each stage found, for a check that needs to know which stage a record is from.
+    by_stage: dict[str, list[ToolRecord]] = field(default_factory=dict)
     #: Discovered hostnames dropped as out of scope (``--exclude``), in order.
     excluded: list[str] = field(default_factory=list)
     #: Wall-clock bounds of :meth:`PipelineEngine.run` (UTC); ``None`` until it ran.
     started_at: datetime | None = None
     finished_at: datetime | None = None
-    #: The checks after the scan that ran to the end (``surface``, ``takeover``): they leave no record
+    #: The checks after the scan that ran to the end (``surface``, ``forgotten``, ``takeover``): they leave no record
     #: when they find nothing, so the comparison needs to be told they ran.
     checks: list[str] = field(default_factory=list)
 
@@ -193,6 +204,16 @@ def _check_answers(tool: str, target: str, progress: str) -> None:
             "%s: %d of %d requests to %s failed, so results may be missing (a rate limit can help)",
             tool, errors, total, target,
         )
+
+
+def _without_candidates(callback: Callable[[ToolRecord], Awaitable[None]]) -> Callable[[ToolRecord], Awaitable[None]]:
+    """``callback`` for the records a pipeline found, not the ones it is still to check."""
+
+    async def on_record(record: ToolRecord) -> None:
+        if record.kind != CANDIDATE:
+            await callback(record)
+
+    return on_record
 
 
 class PipelineEngine:
@@ -269,8 +290,9 @@ class PipelineEngine:
     ) -> PipelineResult:
         """Run ``nodes`` as a dependency graph, threading results forward.
 
-        Each node consumes the targets of the node named by its ``input_from``,
-        or of the immediately preceding node when unset. Nodes with no edge
+        Each node consumes the targets of the node (or nodes) named by its ``input_from``,
+        or of the immediately preceding node when unset. One that reads several is
+        skipped only when all of them failed. Nodes with no edge
         between them — two stages reading the same upstream stage (nmap and
         httpx both probing naabu's open ports; nuclei, ffuf and gowitness all
         reading httpx's live hosts) — run concurrently, bounded by
@@ -283,21 +305,27 @@ class PipelineEngine:
         (:func:`~qytrace.pipeline.processes.stopping_tools_on_signals`).
         """
         self._validate_wiring(nodes)
-        with stopping_tools_on_signals():
-            return await self._run_graph(nodes, seed, extra_input)
+        shown = self._on_record
+        if shown is not None:
+            self._on_record = _without_candidates(shown)
+        try:
+            with stopping_tools_on_signals():
+                return await self._run_graph(nodes, seed, extra_input)
+        finally:
+            self._on_record = shown
 
     async def _run_graph(self, nodes: list[Node], seed: str | None, extra_input: str | None) -> PipelineResult:
         """:meth:`run`, its wiring checked."""
         self._proc_sem = None  # a fresh budget, built on this loop at this concurrency
         result = PipelineResult(started_at=datetime.now(timezone.utc))
-        # Resolve each stage's single upstream dependency: its ``input_from``,
-        # else the stage immediately before it (the positional default), else
-        # None for a root stage that seeds from the ``-d`` target.
-        deps: dict[str, str | None] = {}
-        previous: str | None = None
+        # Resolve each stage's upstream dependencies: its ``input_from``, else the
+        # stage immediately before it (the positional default), else none for a
+        # root stage that seeds from the ``-d`` target.
+        deps: dict[str, tuple[str, ...]] = {}
+        previous: tuple[str, ...] = ()
         for node in nodes:
-            deps[node.stage] = node.input_from if node.input_from is not None else previous
-            previous = node.stage
+            deps[node.stage] = node.sources or previous
+            previous = (node.stage,)
         order = {node.stage: index for index, node in enumerate(nodes)}
 
         outputs: dict[str, list[str]] = {}  # stage -> in-scope targets it produced
@@ -309,7 +337,7 @@ class PipelineEngine:
         try:
             remaining = list(nodes)
             while remaining:
-                ready = [n for n in remaining if deps[n.stage] is None or deps[n.stage] in done]
+                ready = [n for n in remaining if done.issuperset(deps[n.stage])]
                 if not ready:  # pragma: no cover - wiring validation makes a stall impossible
                     raise RuntimeError("pipeline stalled: unresolved stage dependencies")
                 runnable = await self._skip_failed(ready, deps, failed, done, node_results, stage_records)
@@ -340,7 +368,8 @@ class PipelineEngine:
         seen: set[str] = set()
         for node in nodes:
             result.nodes.append(node_results[node.stage])
-            result.records.extend(stage_records[node.stage])
+            result.by_stage[node.stage] = stage_records[node.stage]
+            result.records.extend(r for r in stage_records[node.stage] if r.kind != CANDIDATE)
             for host in excluded.get(node.stage, []):
                 if host not in seen:
                     seen.add(host)
@@ -350,7 +379,7 @@ class PipelineEngine:
     async def _skip_failed(
         self,
         ready: list[Node],
-        deps: dict[str, str | None],
+        deps: dict[str, tuple[str, ...]],
         failed: set[str],
         done: set[str],
         node_results: dict[str, NodeResult],
@@ -360,8 +389,9 @@ class PipelineEngine:
         and return the nodes that may actually run."""
         runnable: list[Node] = []
         for node in ready:
-            source = deps[node.stage]
-            if source in failed:
+            sources = deps[node.stage]
+            if sources and failed.issuperset(sources):
+                source = ", ".join(sources)
                 node_result = NodeResult(
                     node=node,
                     ok=False,
@@ -383,7 +413,7 @@ class PipelineEngine:
     async def _run_in_graph(
         self,
         node: Node,
-        deps: dict[str, str | None],
+        deps: dict[str, tuple[str, ...]],
         outputs: dict[str, list[str]],
         seed: str | None,
         extra_input: str | None,
@@ -391,10 +421,11 @@ class PipelineEngine:
         """Run one node against its upstream stage's in-scope targets — or, for a node
         that reads no stage, the seed. A node whose source found nothing in scope has
         nothing to scan: it gets no seed instead, so its tool does not run."""
-        source = deps[node.stage]
-        if source is None:
+        sources = deps[node.stage]
+        if not sources:
             return node, await self._run_node(node, seed, [], extra_input=extra_input)
-        return node, await self._run_node(node, None, outputs.get(source, []), extra_input=extra_input)
+        targets = self._uniq([target for source in sources for target in outputs.get(source, [])])
+        return node, await self._run_node(node, None, targets, extra_input=extra_input)
 
     async def run_single(
         self, node: Node, ctx: ToolContext, *, parse: bool = True
@@ -431,7 +462,7 @@ class PipelineEngine:
         check_stage_files([node.stage for node in nodes])
         seen: set[str] = set()
         for node in nodes:
-            if node.input_from is not None and node.input_from not in seen:
+            if not seen.issuperset(node.sources):
                 raise ValueError(
                     f"node {node.stage!r} has input_from={node.input_from!r}, "
                     f"which is not an earlier stage (known: {sorted(seen) or '<none>'})"
@@ -500,7 +531,7 @@ class PipelineEngine:
             if self.context is not None:
                 self.context.close_stage(node.stage_id)
 
-        records = self._distinct_ports(records)
+        records = self._distinct_urls(self._distinct_ports(records))
         if node.max_records:
             records = records[: node.max_records]
         return NodeResult(node=node, ok=True, count=len(records)), records
@@ -660,6 +691,26 @@ class PipelineEngine:
         for record in records:
             if record.kind == "port":
                 key = (record.target, str(getattr(record, "protocol", "")))
+                if key in seen:
+                    continue
+                seen.add(key)
+            out.append(record)
+        return out
+
+    @staticmethod
+    def _distinct_urls(records: list[ToolRecord]) -> list[ToolRecord]:
+        """``records`` with each unchecked address once, whatever values its parameters hold:
+        an archive keeps ``/item?id=1`` … ``/item?id=9999``, and they are one page to check."""
+        seen: set[tuple[str, str, str, frozenset[str]]] = set()
+        out: list[ToolRecord] = []
+        for record in records:
+            if record.kind == CANDIDATE and "://" in record.target:
+                try:
+                    parts = urlsplit(record.target)
+                    names = frozenset(name for name, _ in parse_qsl(parts.query, keep_blank_values=True))
+                except ValueError:  # not a URL after all: nothing could open it
+                    continue
+                key = (parts.scheme, parts.netloc.lower(), parts.path, names)
                 if key in seen:
                     continue
                 seen.add(key)

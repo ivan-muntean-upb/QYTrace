@@ -36,7 +36,7 @@ from qytrace.hud import HudFrame, Pane, hud_table
 from qytrace.motion import bar, fade_mark, scanner, spinner
 from qytrace.pipeline.engine import Node, NodeResult, StageEvent
 from qytrace.pipeline.schemas import ToolRecord, as_int
-from qytrace.tools.targets import hostname_of
+from qytrace.tools.targets import hostname_of, is_front_page
 from qytrace.ui import (
     NEUTRAL_STYLE,
     PIP,
@@ -409,9 +409,10 @@ class TopologyView:
         if kind == "host":
             node.source = str(getattr(record, "source", "") or node.source)
         elif kind == "http":
+            if not node.live or is_front_page(record.target):
+                node.status_code = as_int(getattr(record, "status_code", 0))
+                node.title = str(getattr(record, "title", "") or node.title)
             node.live = True
-            node.status_code = as_int(getattr(record, "status_code", 0))
-            node.title = str(getattr(record, "title", "") or node.title)
         elif kind == "vuln":
             node.vulns.append(
                 (str(getattr(record, "severity", "") or "unknown"), str(getattr(record, "name", "") or ""))

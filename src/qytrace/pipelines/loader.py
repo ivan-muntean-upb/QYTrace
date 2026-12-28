@@ -52,7 +52,8 @@ class NodeSpec(BaseModel):
 
     tool: str = Field(min_length=1)
     stage: str = Field(min_length=1)
-    input_from: str | None = None
+    #: One earlier stage, or a list of them.
+    input_from: str | list[str] | None = None
     max_records: int = Field(default=0, ge=0)
     #: Per-stage scan controls (override the run-wide --severity/--tags/--rate-limit
     #: for this stage); unset falls back to the run-wide value.
@@ -97,7 +98,8 @@ def load_pipeline_file(path: Path) -> list[Node]:
     for node in spec.nodes:
         if node.stage in seen:
             raise RegistryError(f"pipeline {path.name}: stage {node.stage!r} is defined twice")
-        if node.input_from is not None and node.input_from not in seen:
+        sources = [node.input_from] if isinstance(node.input_from, str) else node.input_from
+        if sources is not None and (not sources or not seen.issuperset(sources)):
             raise RegistryError(
                 f"pipeline {path.name}: stage {node.stage!r} has input_from={node.input_from!r}, "
                 f"which is not an earlier stage (known: {sorted(seen) or '<none>'})"
@@ -109,7 +111,7 @@ def load_pipeline_file(path: Path) -> list[Node]:
             tool=node.tool,
             stage=node.stage,
             max_records=node.max_records,
-            input_from=node.input_from,
+            input_from=tuple(node.input_from) if isinstance(node.input_from, list) else node.input_from,
             severity=node.severity,
             tags=node.tags,
             rate_limit=node.rate_limit,

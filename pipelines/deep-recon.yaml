@@ -1,0 +1,37 @@
+# deep-recon — what recon-to-vuln finds, plus what nobody links to any more.
+#
+# Subdomains are guessed as well as looked up (alterx, checked in DNS by dnsx). Every
+# live site is crawled (katana), and web archives are asked for its old addresses
+# (urlfinder); httpx opens those to see which still answer. An old address that answers
+# and that no page links to is reported as forgotten (see qytrace/posture/forgotten.py).
+#
+#   qytrace pipeline deep-recon --target example.com
+#
+# It sends far more requests than recon-to-vuln: --rate-limit keeps it gentle.
+# The format is described in ports-to-vuln.yaml; input_from may also list several stages.
+description: Guessed subdomains, a crawl and old addresses from web archives, then nuclei
+nodes:
+  - tool: subfinder
+    stage: subdomains
+  - tool: alterx
+    stage: guesses
+    max_records: 20000
+  - tool: dnsx
+    stage: resolved
+  - tool: httpx
+    stage: live_http
+    input_from: [subdomains, resolved]
+  - tool: katana
+    stage: pages
+    input_from: live_http
+    max_records: 3000
+  - tool: urlfinder
+    stage: archived
+    input_from: live_http
+    max_records: 2000
+  - tool: httpx
+    stage: still_open
+    input_from: archived
+  - tool: nuclei
+    stage: vulns
+    input_from: live_http

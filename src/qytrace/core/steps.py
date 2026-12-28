@@ -1,4 +1,4 @@
-"""The checks after a scan — TLS, surface, mail, takeover, threat intel, VirusTotal — without printing.
+"""The checks after a scan — TLS, surface, forgotten addresses, mail, takeover, threat intel, VirusTotal — without printing.
 
 Each step adds its records to the run's result and reports through the
 observer: ``start``, then any notes, then ``done`` — sent even when the step
@@ -31,6 +31,7 @@ from qytrace.core.events import (
 )
 from qytrace.pipeline.engine import PipelineResult
 from qytrace.pipeline.schemas import validate_record
+from qytrace.posture import forgotten as forgottencheck
 from qytrace.posture import mail as mailcheck
 from qytrace.posture import surface as surfacecheck
 from qytrace.posture import takeover as takeovercheck
@@ -92,6 +93,37 @@ def check_surface(result: PipelineResult, seed: str, observer: RunObserver) -> N
     observer.on_note(Note(
         "info", f"Surface: {len(found)} more host(s) named by certificates and pages, not scanned — {names}{more}"
     ))
+
+
+def check_forgotten(result: PipelineResult, observer: RunObserver) -> None:
+    """Old addresses from web archives that still answer and that the crawl met no link to
+    (no network). Only for a pipeline that both crawled the sites and opened the archived
+    addresses: without the crawl every one of them would look forgotten."""
+    tools = {node.node.stage: node.node.tool for node in result.nodes}
+    crawled = [node for node in result.nodes if node.node.tool == "katana"]
+    opened = [
+        node for node in result.nodes
+        if node.node.tool == "httpx" and any(tools.get(source) == "urlfinder" for source in node.node.sources)
+    ]
+    archived = [record for node in opened for record in result.by_stage.get(node.node.stage, [])]
+    gone = {id(record) for record in archived if getattr(record, "status_code", 0) in (404, 410)}
+    result.records = [record for record in result.records if id(record) not in gone]  # nothing is there
+    if not crawled or not opened or not all(node.ok for node in [*crawled, *opened]):
+        return
+    try:
+        found = forgottencheck.findings(result.records, archived)
+    except Exception as exc:  # noqa: BLE001 - a posture check must never fail the scan
+        observer.on_note(Note("warn", f"Forgotten-address check failed: {exc}"))
+        return
+    result.checks.append(forgottencheck.TOOL)
+    result.records.extend(found)
+    if found:
+        files = sum(1 for finding in found if finding.template_id == "forgotten-file")
+        observer.on_note(Note(
+            "warn" if files else "info",
+            f"Forgotten addresses: {len(found)} finding(s)"
+            + (f", {files} of them a backup, log or settings file" if files else ""),
+        ))
 
 
 def check_mail(result: PipelineResult, seed: str, observer: RunObserver) -> None:
@@ -197,11 +229,13 @@ def post_scan(
     vt_limit: int,
     observer: RunObserver,
 ) -> None:
-    """The checks after the scan, in order: TLS and surface always, the others when asked for
+    """The checks after the scan, in order: TLS, surface and forgotten
+    addresses always, the others when asked for
     (VirusTotal only with a key). Each adds its records to ``result``; those that
     reach out to a host or a third party keep ``settings.exclude`` out of scope."""
     check_tls(result, observer)
     check_surface(result, seed, observer)  # before the checks that look at every known host
+    check_forgotten(result, observer)
     if mail:
         check_mail(result, seed, observer)
     if takeover:

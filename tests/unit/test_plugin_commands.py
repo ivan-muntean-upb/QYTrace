@@ -408,16 +408,16 @@ def test_the_launcher_without_plugins_shows_every_cell_whole_at_100_columns(work
 def test_status_on_80_columns_keeps_tool_names_and_states_whole_beside_a_long_plugin_name(
     workspace: Path, site: Path
 ) -> None:
-    katana = SAMPLE.replace("acme/sample", "acme/katana").replace("binary: sample", "binary: katana")
-    install(site, "qytrace-projectdiscovery-katana", version="1.12.0", manifests={"katana": "qytrace_katana"},
-            files={"qytrace_katana/katana.yaml": katana})
-    base.TestBaselineComparison._tool_prints(workspace, "katana", {"url": "https://k.example.com/", "status_code": 200})
-    _plugins("enable", "qytrace-projectdiscovery-katana")
+    gospider = SAMPLE.replace("acme/sample", "acme/gospider").replace("binary: sample", "binary: gospider")
+    install(site, "qytrace-projectdiscovery-gospider", version="1.12.0", manifests={"gospider": "qytrace_gospider"},
+            files={"qytrace_gospider/gospider.yaml": gospider})
+    base.TestBaselineComparison._tool_prints(workspace, "gospider", {"url": "https://k.example.com/", "status_code": 200})
+    _plugins("enable", "qytrace-projectdiscovery-gospider")
 
     result = base.runner.invoke(app, ["status"])
 
     assert result.exit_code == 0, result.stdout
-    for tool in ("subfinder", "katana"):  # _row finds a tool by its whole name
+    for tool in ("subfinder", "gospider"):  # _row finds a tool by its whole name
         assert "■ ready" in _row(result, tool), _row(result, tool)
 
 

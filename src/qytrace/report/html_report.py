@@ -38,7 +38,7 @@ from qytrace.posture.tls import SOON_DAYS, URGENT_DAYS, Cert, certificates
 from qytrace.report.diff import REAL, RunDiff
 from qytrace.report.run_info import RunInfo
 from qytrace.threatintel import EPSS_HIGH, exploit_url
-from qytrace.tools.targets import hostname_of
+from qytrace.tools.targets import hostname_of, is_front_page
 
 LOG = get_logger("report.html")
 
@@ -379,7 +379,7 @@ def _tiles(
             }
         )
     secrets = sum(1 for r in result.records if r.kind == "secret")
-    if secrets or "gitleaks" in ran:
+    if secrets or ran & {"gitleaks", "trufflehog"}:
         tiles.append(
             {
                 "label": "secrets",
@@ -518,20 +518,19 @@ def _flow(nodes: list[NodeResult], seed: str | None) -> str:
     """The pipeline as an SVG graph: seed → stages, laid out in columns by depth.
 
     A node reads ``input_from`` when set, else the previous node; its column is
-    one past its source's. Live edges carry animated "packets" of data.
+    one past its furthest source's. Live edges carry animated "packets" of data.
     """
     if not nodes:
         return '<p class="empty">no stages ran</p>'
     by_stage = {nr.node.stage: index for index, nr in enumerate(nodes)}
-    parents: list[int] = []
+    parents: list[list[int]] = []
     for index, nr in enumerate(nodes):
-        source = nr.node.input_from
-        parent = by_stage.get(source, index - 1) if source else index - 1
-        parents.append(parent if 0 <= parent < index else -1)  # -1: the seed
+        sources = [by_stage.get(source, index - 1) for source in nr.node.sources] or [index - 1]
+        parents.append([parent if 0 <= parent < index else -1 for parent in dict.fromkeys(sources)])  # -1: the seed
     shift = 1 if seed else 0
     columns: list[int] = []
-    for parent in parents:
-        columns.append(shift if parent < 0 else columns[parent] + 1)
+    for sources in parents:
+        columns.append(max(shift if parent < 0 else columns[parent] + 1 for parent in sources))
     per_column = Counter(columns)
     rows_max = max(per_column.values())
     step_x, step_y = _NODE_W + _GAP_X, _NODE_H + _GAP_Y
@@ -549,7 +548,9 @@ def _flow(nodes: list[NodeResult], seed: str | None) -> str:
     height = 2 * _PAD + rows_max * step_y - _GAP_Y
 
     edges: list[str] = []
-    for index, (nr, parent) in enumerate(zip(nodes, parents, strict=True)):
+    links = [(index, parent) for index, sources in enumerate(parents) for parent in sources]
+    for index, parent in links:
+        nr = nodes[index]
         if parent < 0 and not seed:
             continue
         sx, sy = seed_box if parent < 0 else boxes[parent]
@@ -691,9 +692,11 @@ def _hosts(records: Iterable[ToolRecord]) -> list[_Host]:
             host = hosts[name] = _Host(name=name, order=len(hosts))
         kind = record.kind
         if kind == "http":
+            # A host is known by its front page, not by an old address opened later.
+            if not host.live or is_front_page(record.target):
+                host.status_code = as_int(getattr(record, "status_code", 0)) or host.status_code
+                host.title = str(getattr(record, "title", "") or "") or host.title
             host.live = True
-            host.status_code = as_int(getattr(record, "status_code", 0)) or host.status_code
-            host.title = str(getattr(record, "title", "") or "") or host.title
         elif kind == "vuln":
             host.severities[_severity(record)] += 1
         elif kind == "port":

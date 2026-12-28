@@ -261,7 +261,7 @@ def run_cmd(
         bool,
         typer.Option(
             "--show-secrets",
-            help="Keep raw secret values in gitleaks output (default: redacted). Affects gitleaks only.",
+            help="Keep raw secret values in gitleaks and trufflehog output (default: redacted).",
         ),
     ] = False,
     verbose: VerboseOption = False,

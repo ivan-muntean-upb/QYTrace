@@ -258,7 +258,7 @@ def test_the_contract_is_what_version_1_promises() -> None:
 
 
 def test_the_built_in_tools_take_the_contract_from_qytrace_plugin() -> None:
-    # The nine built-in tools use exactly what a plugin gets — never a way around it.
+    # The built-in tools use exactly what a plugin gets — never a way around it.
     offenders = []
     for path in sorted((PACKAGE / "tools").glob("*.py")):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
@@ -343,6 +343,12 @@ def test_every_built_in_tool_is_described_the_way_a_plugin_describes_its_own() -
 def test_records_validate_against_the_model_each_tool_s_description_names() -> None:
     assert {name: model.__name__ for name, model in MODELS.items()} == {
         "subfinder": "SubfinderResult",
+        "alterx": "HostResult",
+        "dnsx": "DnsxResult",
+        "katana": "KatanaResult",
+        "urlfinder": "UrlfinderResult",
+        "trufflehog": "TrufflehogResult",
+        "dnstwist": "LookalikeDomain",
         "naabu": "NaabuResult",
         "nmap": "NmapResult",
         "rustscan": "RustscanResult",

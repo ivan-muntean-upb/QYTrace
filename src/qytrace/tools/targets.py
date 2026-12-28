@@ -13,7 +13,7 @@ from fnmatch import fnmatchcase
 from ipaddress import IPv6Address
 from urllib.parse import urlsplit
 
-__all__ = ["hostname_of", "in_scope"]
+__all__ = ["hostname_of", "in_scope", "is_front_page"]
 
 
 def hostname_of(target: str) -> str:
@@ -48,3 +48,8 @@ def in_scope(target: str, excludes: Iterable[str]) -> bool:
     """
     host = hostname_of(target).lower()
     return not any(fnmatchcase(host, pattern.lower()) for pattern in excludes)
+
+
+def is_front_page(url: str) -> bool:
+    """True for the front page of a site, whose status and title stand for the host."""
+    return "/" not in url.partition("://")[2].partition("?")[0].rstrip("/")

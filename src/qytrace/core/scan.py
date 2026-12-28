@@ -190,7 +190,7 @@ def plan_of(prepared: PreparedPipeline) -> Plan:
             index=index,
             tool=node.tool,
             stage=node.stage,
-            consumes=node.input_from or ("seed" if previous is None else previous),
+            consumes=" + ".join(node.sources) or ("seed" if previous is None else previous),
             state=prepared.states[node.tool],
             options=tuple((key, str(value)) for key, value in controls if value),
         ))

@@ -975,7 +975,7 @@ of these states:
 | `disabled` | installed but not enabled (the default) |
 | `enabled` | enabled and working |
 | `code-not-allowed` | enabled, but the package ships code and `--allow-code` was not given: for example, a new version of a manifest package started shipping Python |
-| `conflict` | the name is taken: by a built-in tool, by qytrace's own records (`tlscheck`, `mailcheck`, `takeover`, `virustotal`) or by another enabled package; the package's other tools work |
+| `conflict` | the name is taken: by a built-in tool, by qytrace's own records (`tlscheck`, `mailcheck`, `takeover`, `virustotal`, `surface`, `forgotten`) or by another enabled package; the package's other tools work |
 | `incompatible` | written for a contract version this qytrace does not load |
 | `broken` | an import error, an invalid manifest or a forbidden name; the reason is below the table |
 | `missing` | listed in `plugins.yaml`, but no such package is installed |

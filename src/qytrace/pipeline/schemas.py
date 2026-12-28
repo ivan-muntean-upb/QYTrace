@@ -19,6 +19,7 @@ from pydantic import AliasChoices, BaseModel, BeforeValidator, ConfigDict, Field
 from qytrace.exceptions import ParseError
 
 __all__ = [
+    "CANDIDATE",
     "ToolRecord",
     "SubfinderResult",
     "NaabuResult",
@@ -28,6 +29,12 @@ __all__ = [
     "GitleaksResult",
     "GowitnessResult",
     "RustscanResult",
+    "HostResult",
+    "DnsxResult",
+    "KatanaResult",
+    "UrlfinderResult",
+    "TrufflehogResult",
+    "LookalikeDomain",
     "SurfaceHost",
     "VirusTotalResult",
     "CveIntel",
@@ -38,6 +45,12 @@ __all__ = [
     "as_mapping",
     "validate_record",
 ]
+
+
+#: ``kind`` of a name or an address nobody has checked yet: a guessed subdomain, a page an
+#: archive remembers. A pipeline hands it to the next stage and keeps it in the stage's own
+#: file, but it is not a result: the report and the live view leave it out.
+CANDIDATE = "candidate"
 
 
 def _text(value: Any) -> str:
@@ -363,6 +376,132 @@ class NmapResult(ToolRecord):
     service_detail: str = ""
 
 
+# -- AlterX, dnsx ----------------------------------------------------------------
+class HostResult(ToolRecord):
+    """A hostname and where it comes from."""
+
+    host: str = ""
+    source: ExtraText = ""
+
+
+class DnsxResult(HostResult):
+    """A name that exists in DNS: ``{"host", "a", "aaaa", "cname", ...}``."""
+
+    a: ExtraTexts = Field(default_factory=list)
+    aaaa: ExtraTexts = Field(default_factory=list)
+    cname: ExtraTexts = Field(default_factory=list)
+
+    @classmethod
+    def from_json(cls, tool: str, text: str, lineno: int) -> DnsxResult:
+        rec = cast("DnsxResult", super().from_json(tool, text, lineno))
+        rec.source = "dns"
+        rec.target = rec.host
+        rec.kind = "host"
+        return rec
+
+
+# -- Katana, URLFinder -------------------------------------------------------------
+class KatanaResult(ToolRecord):
+    """An address a site links to: ``{"request": {"endpoint", ...}, "response": {...}}``.
+
+    ``found_on`` is the page or script that names it, ``tag`` what in it did (``a``,
+    ``form``, ``script``, ``js``).
+    """
+
+    url: str = ""
+    method: str = ""
+    status_code: int = 0
+    found_on: str = ""
+    tag: str = ""
+
+    @classmethod
+    def from_json(cls, tool: str, text: str, lineno: int) -> KatanaResult:
+        rec = cast("KatanaResult", super().from_json(tool, text, lineno))
+        data = json.loads(text)
+        request, response = as_mapping(data.get("request")), as_mapping(data.get("response"))
+        rec.url = _text(request.get("endpoint")) or rec.url
+        if not rec.url:
+            raise ParseError(f"[{tool}:{lineno}] no address in the record")
+        rec.method = _text(request.get("method")) or rec.method
+        rec.found_on = _text(request.get("source")) or rec.found_on
+        rec.tag = _text(request.get("tag")) or rec.tag
+        rec.status_code = as_int(response.get("status_code")) or rec.status_code
+        rec.target = rec.url
+        rec.kind = "url"
+        return rec
+
+
+class UrlfinderResult(ToolRecord):
+    """An address a web archive remembers: ``{"url", "input", "source"}``. Nobody has
+    opened it yet, so it is a :data:`CANDIDATE`."""
+
+    url: str = ""
+    source: ExtraText = ""
+
+    @classmethod
+    def from_json(cls, tool: str, text: str, lineno: int) -> UrlfinderResult:
+        rec = cast("UrlfinderResult", super().from_json(tool, text, lineno))
+        rec.target = rec.url
+        rec.kind = CANDIDATE
+        return rec
+
+
+# -- TruffleHog --------------------------------------------------------------------
+#: What TruffleHog prints of a key: the key, twice, its parts, and most of it "redacted".
+_KEY_FIELDS = ("Raw", "RawV2", "Redacted", "SecretParts", "ExtraData", "StructuredData")
+
+
+class TrufflehogResult(GitleaksResult):
+    """A leaked key: ``{"DetectorName", "Raw", "Verified", "SourceMetadata", ...}``.
+
+    ``verified`` is true when TruffleHog was allowed to try the key and it works.
+    """
+
+    verified: bool = False
+    link: str = ""
+
+    @classmethod
+    def read(cls, tool: str, text: str, lineno: int, *, redact: bool) -> TrufflehogResult:
+        """The record for one line; with ``redact`` neither it nor its ``raw`` holds the key."""
+        try:
+            data = json.loads(text)
+        except json.JSONDecodeError:
+            # ``from None``: the original error carries the line, and the key in it.
+            raise ParseError(f"[{tool}:{lineno}] invalid JSON") from None
+        if not isinstance(data, dict):
+            raise ParseError(f"[{tool}:{lineno}] expected a JSON object")
+        if redact:
+            data = {name: "REDACTED" if value and name in _KEY_FIELDS else value for name, value in data.items()}
+            text = json.dumps(data)
+        # {"Data": {"Github": {...}}}: one block, named after where the key was found.
+        blocks = as_mapping(as_mapping(data.get("SourceMetadata")).get("Data")).values()
+        where = as_mapping(next(iter(blocks), {}))
+        path = _text(where.get("file"))
+        repository = _text(where.get("repository")).removesuffix(".git")
+        detector = _text(data.get("DetectorName")) or "secret"
+        return cls.model_validate({
+            "tool": tool,
+            "line_number": lineno,
+            "raw": text,
+            "RuleID": detector,
+            "Description": _text(data.get("DetectorDescription")),
+            "Secret": _text(data.get("Raw")),
+            "File": f"{repository}/{path}" if repository and path else path or repository,
+            "Commit": _text(where.get("commit")),
+            "line": where.get("line"),
+            "author": where.get("email"),
+            "date": where.get("timestamp"),
+            "link": _text(where.get("link")),
+            "verified": data.get("Verified") is True,
+            "target": _text(where.get("link")) or path or repository,
+            "kind": "secret",
+        })
+
+    @classmethod
+    def from_json(cls, tool: str, text: str, lineno: int) -> TrufflehogResult:
+        return cls.read(tool, text, lineno, redact=True)
+
+
 class VirusTotalResult(ToolRecord):
     """VirusTotal reputation: ``{"target", "vt_kind", "malicious", "suspicious", ...}``.
 
@@ -455,6 +594,43 @@ class PostureFinding(Finding):
                 "description": description,
                 "remediation": remediation,
                 "tags": tags or [],
+            },
+        )
+
+
+class LookalikeDomain(Finding):
+    """Somebody registered a misspelling of the domain (dnstwist).
+
+    ``fuzzer`` says how it differs: ``homoglyph``, ``omission``, ``addition``, …
+    """
+
+    fuzzer: str = ""
+    dns_a: ExtraTexts = Field(default_factory=list)
+    dns_mx: ExtraTexts = Field(default_factory=list)
+
+    @classmethod
+    def of(cls, tool: str, row: dict[str, Any], lineno: int) -> LookalikeDomain:
+        """The finding for one row of dnstwist's report."""
+        domain, mail = str(row["domain"]), _texts(row.get("dns_mx") or [])
+        mail = [server for server in mail if not server.startswith("!")]  # "!ServFail": no answer
+        return cls(
+            tool=tool,
+            line_number=lineno,
+            raw=json.dumps(row),
+            target=domain,
+            template_id="lookalike-domain-mail" if mail else "lookalike-domain",
+            matched_at=domain,
+            fuzzer=_text(row.get("fuzzer")),
+            dns_a=row.get("dns_a") or [],
+            dns_mx=mail,
+            info={
+                "name": "Look-alike domain that accepts mail" if mail else "Look-alike domain is registered",
+                "severity": "low" if mail else "info",
+                "description": f"{domain} is one small change away from the domain ({_text(row.get('fuzzer'))}) and "
+                + ("has a mail server, so it can be used for phishing in its name." if mail else "is registered."),
+                "remediation": "Check who owns it. If it is not yours, watch it, warn your users "
+                "or report it to its registrar.",
+                "tags": ["phishing", "dns"],
             },
         )
 

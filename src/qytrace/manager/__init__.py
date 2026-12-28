@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import tempfile
 import uuid
+from importlib import metadata
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -44,7 +46,7 @@ from qytrace.manager.lock import (
 )
 from qytrace.manager.platform_map import Mapping, asset_patterns, get_target
 from qytrace.manager.registry import ToolRegistry, ToolSpec, load_registry
-from qytrace.manager.verify import ensure_binary, find_in_path
+from qytrace.manager.verify import ensure_binary, find_beside_python, find_in_path
 
 if TYPE_CHECKING:  # qytrace.plugin and the tools import this package's registry module
     from qytrace.manager.plugins import PluginSet
@@ -255,7 +257,7 @@ class ToolManager:
                 if candidate.is_file():
                     return candidate
                 raise ToolNotFoundError(f"{name}: configured path does not exist: {candidate}")
-            found = find_in_path(spec.binary or name)
+            found = find_beside_python(spec.binary or name) or find_in_path(spec.binary or name)
             if found:
                 return Path(found)
             if self._homebrew(name) is not None:
@@ -299,6 +301,11 @@ class ToolManager:
         if self.fetchable(name):
             package = self.system_package(name)
             return "Homebrew" if package is None else package.program
+        try:
+            if _with_python(self.binary_path(name)):
+                return "Python"
+        except (QYTraceError, OSError):
+            return "local"
         return "Homebrew" if self.installed_version(name) else "local"
 
     def fetchable(self, name: str) -> bool:
@@ -327,11 +334,12 @@ class ToolManager:
 
     def installed_version(self, name: str) -> str | None:
         """The version of the copy in use: the one recorded when QYTrace installed it, or
-        for a local tool found on PATH the one Homebrew installed. ``None`` when unknown."""
+        for a local tool the one Homebrew or Python's package manager did. ``None`` when unknown."""
         spec = self.registry.get(name)
         if spec is not None and spec.is_local and not self.fetchable(name):
             try:
-                return brew_version(self.binary_path(name))
+                binary = self.binary_path(name)
+                return _python_version(name) if _with_python(binary) else brew_version(binary)
             except (QYTraceError, OSError):
                 return None
         return (self.install_state(name) or {}).get("version")
@@ -448,6 +456,18 @@ class ToolManager:
 
         installer = ChromiumInstaller(self.client, self.settings.tools_dir, self.mapping)
         return installer.install(force=force)
+
+
+def _with_python(binary: Path) -> bool:
+    """True for a program installed with this Python's packages, like QYTrace itself."""
+    return binary.parent == Path(sys.executable).parent
+
+
+def _python_version(name: str) -> str | None:
+    try:
+        return metadata.version(name)
+    except metadata.PackageNotFoundError:
+        return None
 
 
 def _write_state(path: Path, state: dict[str, str]) -> None:

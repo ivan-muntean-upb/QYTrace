@@ -187,15 +187,21 @@ class TestHelpAndUnknown:
 
     def test_every_tool_has_usage_guide(self) -> None:
         assert set(TOOL_GUIDES) == {
+            "alterx",
+            "dnstwist",
+            "dnsx",
             "ffuf",
             "gitleaks",
             "gowitness",
             "httpx",
+            "katana",
             "naabu",
             "nmap",
             "nuclei",
             "rustscan",
             "subfinder",
+            "trufflehog",
+            "urlfinder",
         }
         assert "gitleaks" in str(tool_guide("gitleaks").title)
 

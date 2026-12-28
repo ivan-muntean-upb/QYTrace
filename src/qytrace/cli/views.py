@@ -6,6 +6,7 @@ from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 from typing import get_args
+from urllib.parse import urlsplit
 
 from rich.cells import cell_len
 from rich.console import Group, RenderableType
@@ -284,11 +285,18 @@ def _severity_tally(records: list[ToolRecord]) -> dict[str, int]:
     return counts
 
 
+def _asset_key(record: ToolRecord) -> object:
+    if record.kind in ("host", "http"):
+        return urlsplit(record.target).netloc or record.target
+    return id(record)
+
+
 def _asset_counts(records: list[ToolRecord]) -> dict[str, int]:
     """What the run found, by category — only the non-empty ones, in fixed order."""
     counts: dict[str, int] = {}
     for kind, label in _ASSET_KINDS:
-        found = sum(1 for record in records if getattr(record, "kind", "") == kind)
+        # Two stages may find one host, and one site may answer at many addresses.
+        found = len({_asset_key(record) for record in records if getattr(record, "kind", "") == kind})
         if found:
             counts[label] = found
     return counts

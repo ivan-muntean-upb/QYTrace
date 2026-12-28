@@ -139,10 +139,88 @@ gowitness:
   archive: raw
   binary: gowitness
   interactive_input: {}
+
+katana:
+  repo: projectdiscovery/katana
+  # From here on ProjectDiscovery spells macOS "macOS", not "darwin".
+  asset_patterns:
+    - "katana_*_linux_amd64.zip"
+    - "katana_*_linux_arm64.zip"
+    - "katana_*_macOS_amd64.zip"
+    - "katana_*_macOS_arm64.zip"
+    - "katana_*_windows_amd64.zip"
+    - "katana_*_windows_arm64.zip"
+  archive: zip
+  binary: katana
+  # One site must not take the whole scan: stop crawling it after ten minutes.
+  interactive_input:
+    "-crawl-duration": "10m"
+
+urlfinder:
+  repo: projectdiscovery/urlfinder
+  asset_patterns:
+    - "urlfinder_*_linux_amd64.zip"
+    - "urlfinder_*_linux_arm64.zip"
+    - "urlfinder_*_macOS_amd64.zip"
+    - "urlfinder_*_macOS_arm64.zip"
+    - "urlfinder_*_windows_amd64.zip"
+    - "urlfinder_*_windows_arm64.zip"
+  archive: zip
+  binary: urlfinder
+  interactive_input: {}
+
+alterx:
+  repo: projectdiscovery/alterx
+  asset_patterns:
+    - "alterx_*_linux_amd64.zip"
+    - "alterx_*_linux_arm64.zip"
+    - "alterx_*_macOS_amd64.zip"
+    - "alterx_*_macOS_arm64.zip"
+    - "alterx_*_windows_amd64.zip"
+  archive: zip
+  binary: alterx
+  interactive_input: {}
+
+dnsx:
+  repo: projectdiscovery/dnsx
+  asset_patterns:
+    - "dnsx_*_linux_amd64.zip"
+    - "dnsx_*_linux_arm64.zip"
+    - "dnsx_*_macOS_amd64.zip"
+    - "dnsx_*_macOS_arm64.zip"
+    - "dnsx_*_windows_amd64.zip"
+  archive: zip
+  binary: dnsx
+  interactive_input: {}
+
+trufflehog:
+  repo: trufflesecurity/trufflehog
+  asset_patterns:
+    - "trufflehog_*_linux_amd64.tar.gz"
+    - "trufflehog_*_linux_arm64.tar.gz"
+    - "trufflehog_*_darwin_amd64.tar.gz"
+    - "trufflehog_*_darwin_arm64.tar.gz"
+    - "trufflehog_*_windows_amd64.tar.gz"
+    - "trufflehog_*_windows_arm64.tar.gz"
+  archive: tar
+  binary: trufflehog
+  # Without this flag TruffleHog tries every key it finds on the service the key
+  # belongs to. That uses somebody's credentials: remove it only for your own keys.
+  interactive_input:
+    "--no-verification": ""
+  # Without a token GitHub allows 60 requests an hour: enough for one repository,
+  # not for a whole organisation.
+  env: ["GITHUB_TOKEN"]
+
+dnstwist:
+  # A Python program, installed together with QYTrace (see pyproject.toml).
+  source: local
+  binary: dnstwist
+
 nmap:
-  # A local tool: nmap is installed by the user (apt/brew/winget), not
-  # downloaded. On macOS `qytrace init` runs `brew install nmap` for it when
-  # it is missing (src/qytrace/manager/homebrew.py). The `services` stage of ports-to-vuln runs `nmap -sV` on the
+  # A local tool, taken from PATH. When it is missing `qytrace init` installs it
+  # with Homebrew on macOS (src/qytrace/manager/homebrew.py) and the distribution's
+  # package manager on Linux (linux_packages.py). The `services` stage of ports-to-vuln runs `nmap -sV` on the
   # ports naabu found, for service/version detection.
   source: local
   binary: nmap

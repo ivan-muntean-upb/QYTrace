@@ -34,6 +34,21 @@ QYTRACE_LOGO = "\n".join(
 )
 
 TOOL_GUIDES: dict[str, tuple[str, str, str]] = {
+    "alterx": (
+        "Subdomain guessing",
+        "Makes up likely subdomains from known ones. dnsx then checks which exist.",
+        "alterx -list api.example.com",
+    ),
+    "dnstwist": (
+        "Look-alike domains",
+        "Finds registered misspellings of your domain that could be used for phishing.",
+        "dnstwist --registered example.com",
+    ),
+    "dnsx": (
+        "DNS lookup",
+        "Checks which hostnames exist and where they point. Ignores wildcard domains.",
+        "dnsx -l hosts.txt -a -cname -json",
+    ),
     "ffuf": (
         "Web fuzzing",
         "Searches hidden directories, files and parameters on a web server.",
@@ -53,6 +68,11 @@ TOOL_GUIDES: dict[str, tuple[str, str, str]] = {
         "HTTP probing",
         "Checks live web services and reports status, title and technologies.",
         "httpx -u https://example.com -json",
+    ),
+    "katana": (
+        "Site crawling",
+        "Follows links, forms and scripts of a site and lists every address it finds.",
+        "katana -list https://example.com -js-crawl",
     ),
     "naabu": (
         "Port scanning",
@@ -78,6 +98,16 @@ TOOL_GUIDES: dict[str, tuple[str, str, str]] = {
         "Subdomain discovery",
         "Collects subdomains from passive OSINT sources.",
         "subfinder -d example.com -json",
+    ),
+    "trufflehog": (
+        "Leaked keys",
+        "Finds keys and passwords in public GitHub repositories or a local folder.",
+        "trufflehog github --org=example --no-verification",
+    ),
+    "urlfinder": (
+        "Archived addresses",
+        "Lists old addresses of a site from web archives, without touching the site.",
+        "urlfinder -list example.com",
     ),
 }
 

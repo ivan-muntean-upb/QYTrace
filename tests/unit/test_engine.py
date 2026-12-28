@@ -376,6 +376,95 @@ class TestEngine:
         assert seen_inputs == [[], ["sx"], ["sx"]]
         assert [r.target for r in result.records] == ["sx", "sxx", "sxx"]
 
+    @staticmethod
+    def _printers(tmp_path: Path, prints: dict[str, list[str]], seen: dict[str, list[str]]) -> PipelineEngine:
+        """An engine whose tools print the given hosts (none: the tool fails) and note their inputs."""
+        registry_path = tmp_path / "registry.yaml"
+        tmp_path.mkdir(exist_ok=True)
+        registry_path.write_text(
+            "".join(f"{name}:\n  repo: org/{name}\n  asset_patterns: []\n  binary: x\n" for name in prints),
+            encoding="utf-8",
+        )
+        engine = _make_engine(tmp_path, registry_path)
+
+        class _Printer(BaseTool):
+            def build_cmd(self, ctx: ToolContext) -> list[str]:
+                seen[self.name] = list(ctx.inputs)
+                lines = prints[self.name]
+                code = "import json, sys\nfor host in sys.argv[1:]: print(json.dumps({'host': host}))"
+                return [sys.executable, "-c", code, *lines] if lines else [sys.executable, "-c", "raise SystemExit(3)"]
+
+        engine.build_tool = lambda name: _Printer(engine.tool_manager.spec(name), tmp_path)  # type: ignore[method-assign]
+        return engine
+
+    async def test_a_stage_reads_several_stages_without_repeating_a_target(self, tmp_path: Path) -> None:
+        seen: dict[str, list[str]] = {}
+        engine = self._printers(tmp_path, {"subfinder": ["a", "b"], "dnsx": ["b", "c"], "nuclei": ["d"]}, seen)
+
+        result = await engine.run(
+            [
+                Node(tool="subfinder", stage="found"),
+                Node(tool="dnsx", stage="resolved"),
+                Node(tool="nuclei", stage="both", input_from=("found", "resolved")),
+            ],
+            seed="s",
+        )
+
+        assert result.succeeded()
+        assert seen["nuclei"] == ["a", "b", "c"]
+        assert [record.target for record in result.by_stage["resolved"]] == ["b", "c"]
+
+    async def test_a_stage_with_several_sources_runs_while_one_of_them_works(self, tmp_path: Path) -> None:
+        def nodes() -> list[Node]:
+            return [
+                Node(tool="subfinder", stage="found"),
+                Node(tool="dnsx", stage="resolved", input_from="found"),
+                Node(tool="naabu", stage="other", input_from="resolved"),
+                Node(tool="nuclei", stage="both", input_from=("found", "resolved")),
+            ]
+
+        seen: dict[str, list[str]] = {}
+        half = self._printers(tmp_path / "half", {"subfinder": ["a"], "dnsx": [], "naabu": ["n"], "nuclei": ["d"]}, seen)
+        result = await half.run(nodes(), seed="s")
+        assert {node.node.stage: node.ok for node in result.nodes} == {
+            "found": True, "resolved": False, "other": False, "both": True,
+        }
+        assert seen["nuclei"] == ["a"]
+
+        seen.clear()
+        none = self._printers(tmp_path / "none", {"subfinder": [], "dnsx": ["b"], "naabu": ["n"], "nuclei": ["d"]}, seen)
+        result = await none.run(nodes(), seed="s")
+        assert not any(node.ok for node in result.nodes) and "nuclei" not in seen
+
+    async def test_a_candidate_is_passed_on_but_not_reported(self, tmp_path: Path) -> None:
+        seen: dict[str, list[str]] = {}
+        engine = self._printers(tmp_path, {"urlfinder": [], "httpx": ["a"]}, seen)
+        build = engine.build_tool
+
+        class _Archive(BaseTool):
+            def build_cmd(self, ctx: ToolContext) -> list[str]:
+                urls = ["https://a/x?id=1", "https://a/x?id=2", "https://a/x?q=1", "https://a/y"]
+                code = "import json, sys\nfor url in sys.argv[1:]: print(json.dumps({'url': url}))"
+                return [sys.executable, "-c", code, *urls]
+
+        engine.build_tool = lambda name: (  # type: ignore[method-assign]
+            _Archive(engine.tool_manager.spec(name), tmp_path) if name == "urlfinder" else build(name)
+        )
+        live: list[str] = []
+
+        async def shown(record: ToolRecord) -> None:
+            live.append(record.tool)
+
+        engine.set_record_callback(shown)
+        result = await engine.run(
+            [Node(tool="urlfinder", stage="archived"), Node(tool="httpx", stage="open")], seed="s"
+        )
+
+        # One address per page and set of parameters: ?id=1 and ?id=2 are one page.
+        assert seen["httpx"] == ["https://a/x?id=1", "https://a/x?q=1", "https://a/y"]
+        assert {record.tool for record in result.records} == {"httpx"} == set(live)
+        assert result.totals_by_tool["urlfinder"] == 3, "the stage still says how many it passed on"
+
     async def test_input_from_unknown_stage_is_rejected_up_front(self, tmp_path: Path) -> None:
         registry_path = tmp_path / "registry.yaml"
         registry_path.write_text(

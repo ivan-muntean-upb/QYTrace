@@ -15,15 +15,21 @@ from qytrace.exceptions import RegistryError
 from qytrace.pipeline.schemas import VirusTotalResult
 from qytrace.plugin import BaseTool, ToolPlugin, ToolRecord, ToolSpec
 from qytrace.tools import (
+    alterx,
+    dnstwist,
+    dnsx,
     ffuf,
     gitleaks,
     gowitness,
     httpx_tool,
+    katana,
     naabu,
     nmap,
     nuclei,
     rustscan,
     subfinder,
+    trufflehog,
+    urlfinder,
 )
 
 __all__ = ["ADAPTERS", "BUILTIN", "MODELS", "adapter_class", "adapter_for"]
@@ -31,14 +37,20 @@ __all__ = ["ADAPTERS", "BUILTIN", "MODELS", "adapter_class", "adapter_for"]
 #: The built-in tools, by registry name.
 BUILTIN: dict[str, ToolPlugin] = {
     "subfinder": subfinder.PLUGIN,
+    "alterx": alterx.PLUGIN,
+    "dnsx": dnsx.PLUGIN,
     "naabu": naabu.PLUGIN,
     "nmap": nmap.PLUGIN,
     "rustscan": rustscan.PLUGIN,
     "httpx": httpx_tool.PLUGIN,
+    "katana": katana.PLUGIN,
+    "urlfinder": urlfinder.PLUGIN,
     "ffuf": ffuf.PLUGIN,
     "nuclei": nuclei.PLUGIN,
     "gitleaks": gitleaks.PLUGIN,
+    "trufflehog": trufflehog.PLUGIN,
     "gowitness": gowitness.PLUGIN,
+    "dnstwist": dnstwist.PLUGIN,
 }
 
 #: Tool name → adapter class.

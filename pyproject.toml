@@ -20,6 +20,9 @@ dependencies = [
     "cryptography>=45.0.6",
     "certifi>=2024.7.4",
     "idna>=3.7",
+    # A tool QYTrace runs (see registry.yaml), and what it needs to read mail records.
+    "dnstwist>=20250130",
+    "dnspython>=2.6.1",
 ]
 
 [project.optional-dependencies]
