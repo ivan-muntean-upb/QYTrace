@@ -33,7 +33,7 @@ the section gets a number and a date, and a GitHub release publishes it to PyPI.
   releases are a zip around a `tar.gz`, and only the outer layer was unpacked.
 - gowitness took screenshots, but their records were dropped, so they were missing from
   the results and the report: gowitness 3 prints only URLs to stdout. The details now
-  come from its JSONL file.
+  come from its JSONL file. A page whose capture failed is reported as a warning.
 - On macOS and Linux a copied checkout ran the code of the original directory, and a
   moved one did not start. The launcher now rebuilds the environment there, and
   after an update that brings other dependencies.
