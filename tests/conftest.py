@@ -63,11 +63,14 @@ def _no_system_packages(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
-def _no_nmap_download(monkeypatch: pytest.MonkeyPatch) -> None:
+def _no_nmap_download(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
     """Never fetch Nmap from nmap.org on the Windows machine the tests run on.
 
-    A test that wants it offered patches :class:`~qytrace.manager.WindowsNmap` itself.
+    A test that wants it offered patches :class:`~qytrace.manager.WindowsNmap` itself. The
+    integration tests run the copy `qytrace init` has installed, and install nothing.
     """
+    if request.node.get_closest_marker("integration"):
+        return
     monkeypatch.setattr("qytrace.manager.WindowsNmap.offered", staticmethod(lambda _binary, _mapping: False))
 
 
