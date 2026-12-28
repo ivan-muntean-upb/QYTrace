@@ -16,6 +16,7 @@ on:
       - "tools.lock"
       - "uv.lock"
       - "tests/integration/**"
+      - "tests/conftest.py"
       - ".github/workflows/tools.yml"
   pull_request:
     paths: *paths
