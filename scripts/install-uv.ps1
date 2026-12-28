@@ -22,6 +22,10 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+# Started from PowerShell 7, Windows PowerShell inherits its module path and loads
+# the wrong Microsoft.PowerShell.Utility: Get-FileHash is then missing. Its own first.
+$env:PSModulePath = (Join-Path $PSHOME 'Modules') + ';' + $env:PSModulePath
+
 # SHA-256 of uv-<arch>-pc-windows-msvc.zip per pinned version.
 $PinnedHashes = @{
     '0.12.17' = @{

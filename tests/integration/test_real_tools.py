@@ -12,7 +12,8 @@ real-world break: an adapter that builds a command the actual tool rejects, or
 that expects output the tool does not print. These tests run each genuine binary
 through :func:`qytrace.api.run_tool` — the resolution, command, parsing and record
 model a user gets — against a small web site on this machine, and check the
-records. Nothing leaves the machine, except subfinder's queries.
+records. Nothing leaves the machine, except
+subfinder's queries and, in CI, the download of nuclei's templates.
 
 A tool that is not installed skips its test; with ``QYTRACE_REQUIRE_TOOLS=1`` (the
 ``tools`` CI workflow) it fails instead, so the tier cannot turn green by skipping.
@@ -27,6 +28,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
+import yaml
 
 from qytrace import api
 from qytrace.config import Settings
@@ -125,20 +127,43 @@ def test_nmap_names_the_service_on_the_scanned_address(settings: Settings, port:
     assert (service.kind, service.target) == ("service", f"127.0.0.1:{port}")
 
 
-def test_nuclei_accepts_the_command(settings: Settings, port: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """With a template of our own as its whole library: the public one is a large download."""
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("USERPROFILE", str(tmp_path))
-    template = tmp_path / "nuclei-templates" / "http" / "lab-title.yaml"
-    template.parent.mkdir(parents=True)
+@pytest.fixture
+def fresh_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A home directory where nuclei has never run."""
+    home = tmp_path / "home"
+    for name in ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA"):
+        monkeypatch.setenv(name, str(home))
+    for name in ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME"):
+        monkeypatch.delenv(name, raising=False)
+    home.mkdir()
+    return home
+
+
+def test_nuclei_reports_a_match(settings: Settings, port: int, tmp_path: Path, fresh_home: Path) -> None:
+    """With one template of our own, given through the recipe's static flags."""
+    template = tmp_path / "lab-title.yaml"
     template.write_text(
         "id: lab-title\ninfo: {name: Lab page, author: qa, severity: medium, tags: lab}\n"
         "http:\n  - method: GET\n    path: ['{{BaseURL}}']\n"
         "    matchers: [{type: word, words: ['Lab Home']}]\n",
         encoding="utf-8",
     )
-    records = _run("nuclei", settings, target=f"http://127.0.0.1:{port}", severity="medium", tags="lab").result.records
+    registry = yaml.safe_load((_REPO_ROOT / "registry.yaml").read_text(encoding="utf-8"))
+    registry["nuclei"]["interactive_input"] = {"-disable-update-check": "", "-templates": str(template)}
+    (tmp_path / "registry.yaml").write_text(yaml.safe_dump(registry), encoding="utf-8")
+    records = _run(
+        "nuclei", settings.model_copy(update={"root_dir": tmp_path}),
+        target=f"http://127.0.0.1:{port}", severity="medium", tags="lab",
+    ).result.records
     assert [(r.kind, r.severity, r.name) for r in records] == [("vuln", "medium", "Lab page")]  # type: ignore[attr-defined]
+
+
+@pytest.mark.skipif(not _REQUIRED, reason="downloads the public template library")
+def test_the_first_nuclei_run_fetches_its_templates(settings: Settings, port: int, fresh_home: Path) -> None:
+    _run(
+        "nuclei", settings.model_copy(update={"stage_timeout": 400}),
+        target=f"http://127.0.0.1:{port}", severity="critical", tags="springboot",
+    )
 
 
 def test_gitleaks_finds_a_planted_secret_and_hides_it(settings: Settings, tmp_path: Path) -> None:

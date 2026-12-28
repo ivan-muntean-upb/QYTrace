@@ -37,6 +37,8 @@ the section gets a number and a date, and a GitHub release publishes it to PyPI.
 - On macOS and Linux a copied checkout ran the code of the original directory, and a
   moved one did not start. The launcher now rebuilds the environment there, and
   after an update that brings other dependencies.
+- On Windows the first start from PowerShell 7 could not install uv (`Get-FileHash` was
+  not recognized).
 - A failed Chromium update deleted the working browser, and a damaged archive ended
   `qytrace init` with a traceback.
 - nmap scanned nothing for an IPv6 target and still reported success. A bare IPv6
