@@ -498,6 +498,24 @@ class TestEngine:
 
         assert [record.target for record in records] == ["host-0", "host-2"]
 
+    async def test_nuclei_without_templates_says_what_to_do(self, tmp_path: Path, monkeypatch) -> None:
+        """Its stderr names the cause; "exited with code 1" alone does not."""
+        registry_path = tmp_path / "registry.yaml"
+        registry_path.write_text("nuclei:\n  repo: org/nuclei\n  asset_patterns: []\n", encoding="utf-8")
+        engine = _make_engine(tmp_path, registry_path)
+
+        async def no_templates(*args, **kwargs):
+            tail = ["[FTL] Could not run nuclei: no templates provided for scan"]
+            raise ExecutionError("nuclei exited with code 1", exit_code=1, stderr_tail=tail)
+
+        monkeypatch.setattr(engine, "build_tool", lambda name: None)
+        monkeypatch.setattr(engine, "_dispatch", no_templates)
+        for tool, expected in (("nuclei", True), ("httpx", False)):
+            result, _ = await engine._attempt(Node(tool=tool, stage=tool), ToolContext(target="a"), parse=True)
+            assert not result.ok
+            assert (result.error or "").startswith("nuclei exited with code 1")
+            assert ("downloads them from GitHub" in (result.error or "")) is expected
+
     async def test_fan_out_fails_the_stage_only_when_every_target_fails(self, tmp_path: Path, monkeypatch) -> None:
         registry_path = tmp_path / "registry.yaml"
         registry_path.write_text(

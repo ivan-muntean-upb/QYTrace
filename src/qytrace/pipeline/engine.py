@@ -157,6 +157,24 @@ class PipelineResult:
         return totals
 
 
+#: What to do about a failure whose exit code alone says nothing: (tool, words on its stderr) → advice.
+_ADVICE = {
+    ("nuclei", "no templates provided for scan"): (
+        "it had no templates to run. Its first run downloads them from GitHub: check the connection and "
+        "run it again. If they are there, no template matches the chosen severity and tags"
+    ),
+}
+
+
+def _explain(tool: str, exc: ExecutionError) -> str:
+    """The failure as the user reads it, with advice when the tool's stderr names a known cause."""
+    stderr = "\n".join(exc.stderr_tail)
+    for (name, words), advice in _ADVICE.items():
+        if name == tool and words in stderr:
+            return f"{exc}: {advice}"
+    return str(exc)
+
+
 class PipelineEngine:
     """Executes an ordered chain of tool nodes."""
 
@@ -445,7 +463,7 @@ class PipelineEngine:
             # Still a failed stage (its consumers are skipped), but what the tool
             # found before timing out or crashing belongs in the report.
             partial = exc.partial_records[: node.max_records] if node.max_records else exc.partial_records
-            return NodeResult(node=node, ok=False, count=len(partial), error=str(exc)), partial
+            return NodeResult(node=node, ok=False, count=len(partial), error=_explain(node.tool, exc)), partial
         except (ToolNotFoundError, ValueError) as exc:
             # Expected, user-actionable pre-flight errors (missing wordlist,
             # missing target): a clean stage failure, no scary traceback.

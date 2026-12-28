@@ -41,6 +41,8 @@ the section gets a number and a date, and a GitHub release publishes it to PyPI.
   not recognized).
 - A failed Chromium update deleted the working browser, and a damaged archive ended
   `qytrace init` with a traceback.
+- When nuclei had no templates, because their download on the first run failed, the scan said
+  only `nuclei exited with code 1`. It now says why and what to do.
 - nmap scanned nothing for an IPv6 target and still reported success. A bare IPv6
   address such as `2001:db8::1` was cut to the host `2001`.
 - Scanning an IP added the name from its reverse DNS record as a second host.
