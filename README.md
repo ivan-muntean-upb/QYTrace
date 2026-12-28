@@ -14,7 +14,7 @@ QYTrace is a terminal workspace for checking the security of your own sites, ser
 > [!IMPORTANT]
 > Scan only systems you own or have written permission to test. The tools send real requests.
 
-[Quick start](#quick-start) · [Menu](#menu) · [Tools](#tools) · [Pipelines](#pipelines) · [Results](#results) · [Local review](#local-review) · [Dependencies](#dependencies) · [Settings](#settings) · [Troubleshooting](#troubleshooting) · [Development](#development)
+[Quick start](#quick-start) · [Menu](#menu) · [Tools](#tools) · [New tools](#the-six-new-tools) · [Pipelines](#pipelines) · [Results](#results) · [Local review](#local-review) · [Dependencies](#dependencies) · [Settings](#settings) · [Troubleshooting](#troubleshooting) · [Development](#development)
 
 ## Quick start
 
@@ -86,7 +86,75 @@ For **w**, enter local paths without surrounding quotes. Leave an optional field
 ./qytrace run nuclei --list hosts.txt --severity critical,high     # many targets from a file
 ```
 
-Results appear on screen, and QYTrace asks whether to keep a report. `--save` or `--no-save` answers in advance. Secrets are masked. TruffleHog does not try the keys it finds, because trying a key sends it to the service it belongs to. Nuclei downloads its templates on the first run.
+Results appear on screen, and QYTrace asks whether to keep a report. `--save` or `--no-save` answers in advance. Secrets are masked. Nuclei downloads its templates on the first run.
+
+### The six new tools
+
+**katana** crawls a site like a visitor who clicks everything: links, forms, and the addresses named in its JavaScript. It never leaves the host you gave it.
+<br>*Use it* to see what a site is made of, including API addresses that only its scripts mention.
+
+```sh
+./qytrace run katana --target https://example.com
+```
+
+**urlfinder** asks the Wayback Machine, Common Crawl and AlienVault which addresses a site had in the past. It never contacts the site itself.
+<br>*Use it* to find pages everybody forgot. An old address may be long gone, and an empty result does not prove that nothing is archived.
+
+```sh
+./qytrace run urlfinder --target example.com
+```
+
+**alterx** makes up likely names from the ones you know: `api.example.com` gives `api-dev.example.com`, `staging.api.example.com` and hundreds more. It sends nothing.
+<br>*Use it* before dnsx. Its names are only guesses.
+
+```sh
+./qytrace run alterx --target api.example.com
+```
+
+**dnsx** checks which names exist in DNS. Some domains answer for every name you try, and it leaves those false hits out.
+<br>*Use it* on a list of names, for example the guesses from alterx.
+
+```sh
+./qytrace run dnsx --list names.txt
+```
+
+**dnstwist** makes up misspellings of your domain, such as `examp1e.com`, and shows the ones somebody registered. A look-alike that accepts mail ranks higher, because it can be used for phishing. It takes about a minute and opens none of the sites.
+<br>*Use it* on your own domain, to learn who might pretend to be you.
+
+```sh
+./qytrace run dnstwist --target example.com
+```
+
+**TruffleHog** looks for passwords and keys in one public GitHub repository with its history, in all public repositories of an owner, or in a local folder. It does not try the keys it finds, because that would send them to the service they belong to.
+<br>*Use it* before you publish code, and on what you have published already. For a whole owner, set `GITHUB_TOKEN`: without it GitHub allows about 60 requests an hour.
+
+```sh
+./qytrace run trufflehog --target https://github.com/owner/repo
+./qytrace run trufflehog --target ../my-project
+```
+
+### What we built ourselves
+
+These are part of QYTrace and need no extra program.
+
+**`deep-recon`** is a pipeline that joins the new tools. It looks subdomains up (subfinder), guesses more (alterx) and keeps the real ones (dnsx). It opens every live site (httpx), crawls it (katana), asks archives for its old addresses (urlfinder), checks which of those still answer, and looks for vulnerabilities (nuclei).
+<br>*Use it* when `recon-to-vuln` is not thorough enough.
+
+```sh
+./qytrace pipeline deep-recon --target example.com --rate-limit 50
+```
+
+**Forgotten addresses** is the check at the end of `deep-recon`. It compares the old addresses that still answer with what the crawl met, and reports the ones no page links to. A backup, log or settings file is a *medium* finding, an old API version beside a newer one is *low*, and other old pages are *info*. It sends nothing.
+
+**Two-account comparison (IDOR)** answers one question: can one user open what belongs to another? You record the same site in a browser with two of your own accounts, and QYTrace compares the two recordings. It sends nothing. [How to use it](#compare-two-accounts-idor).
+
+```sh
+./qytrace review --har alice.har --access bob.har --markers-a alice-ids.json --markers-b bob-ids.json
+```
+
+**Nmap installation** is part of `init` on Windows, macOS and Linux. On Windows it needs no administrator rights.
+
+**Warnings about cut-short scans** appear when a site stopped answering and nuclei or ffuf lost part of their requests, so an empty result is not mistaken for a safe site.
 
 ## Pipelines
 
