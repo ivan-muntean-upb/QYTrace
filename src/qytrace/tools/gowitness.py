@@ -2,8 +2,10 @@
 
 Screenshots ``ctx.target`` URLs one by one (``per_target``). Targets gowitness
 v3, whose command is ``scan single -u <url>`` (v2's bare ``single`` no longer
-exists); ``--write-stdout`` streams one JSON result line per URL so the pipeline
-can validate it, while images still land in ``--screenshot-path``.
+exists). Its ``--write-stdout`` prints only the URL of each page it captured; the
+image name, title and status go to the ``--write-jsonl-file`` of that process. So
+the adapter is ``buffered``: once gowitness exits, each URL on stdout is looked up
+in the result file written for it. Images land in ``--screenshot-path``.
 
 gowitness drives a headless Chrome/Chromium. Chrome is not a portable binary,
 so — following the same graceful-degradation rule as RustScan's optional Nmap —
@@ -16,11 +18,14 @@ from __future__ import annotations
 
 import os
 import shutil
+import tempfile
+import uuid
+import weakref
 from pathlib import Path
 
 from qytrace.exceptions import ToolNotFoundError
 from qytrace.pipeline.schemas import GowitnessResult
-from qytrace.plugin import BaseTool, ToolContext, ToolPlugin
+from qytrace.plugin import BaseTool, ToolContext, ToolPlugin, ToolRecord, ToolSpec
 
 #: Executable names gowitness / chromedp look for on PATH.
 _CHROME_NAMES = ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "chrome")
@@ -72,6 +77,14 @@ _NO_CHROME = (
 
 class GowitnessTool(BaseTool):
     per_target = True
+    # The result file is complete only once gowitness has exited.
+    buffered = True
+
+    def __init__(self, spec: ToolSpec, binary: Path) -> None:
+        super().__init__(spec, binary)
+        self._results_dir: Path | None = None
+        #: URL as given to gowitness → the JSONL file that process writes.
+        self._results: dict[str, Path] = {}
 
     @classmethod
     def missing_requirement(cls, tools_dir: Path | None = None) -> str | None:
@@ -101,9 +114,49 @@ class GowitnessTool(BaseTool):
             "--screenshot-path",
             screenshots,
             "--write-stdout",
+            "--write-jsonl",
+            "--write-jsonl-file",
+            str(self._result_file(base)),
+            # The page itself and its request log are not part of a record.
+            "--skip-html",
+            "--skip-network-logs",
             "-q",
             *self.static_flags(),
         ]
+
+    def _result_file(self, url: str) -> Path:
+        """A fresh file for the results of ``url``, removed along with this adapter."""
+        if self._results_dir is None:
+            self._results_dir = Path(tempfile.mkdtemp(prefix="qytrace-gowitness-"))
+            weakref.finalize(self, shutil.rmtree, self._results_dir, ignore_errors=True)
+        path = self._results_dir / f"{uuid.uuid4().hex}.jsonl"
+        self._results[url] = path
+        return path
+
+    def parse_output(self, text: str) -> list[ToolRecord]:
+        """One record per captured page: stdout names its URL, the result file the rest."""
+        records: list[ToolRecord] = []
+        for url in filter(None, map(str.strip, text.splitlines())):
+            lines = self._result_lines(url)
+            if not lines:  # the page was captured, though its details are lost
+                records.append(
+                    GowitnessResult(
+                        tool=self.name, line_number=len(records) + 1, raw=url, url=url, target=url, kind="screenshot"
+                    )
+                )
+            for line in lines:
+                records.append(self.parse_line(line, len(records) + 1))
+        return records
+
+    def _result_lines(self, url: str) -> list[str]:
+        path = self._results.pop(url, None)
+        if path is None:
+            return []
+        try:
+            content = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return []
+        return [line for line in content.split("\n") if line.strip()]
 
     def _tools_dir(self) -> Path | None:
         """``tools_bin/`` inferred from the installed binary (``tools_bin/gowitness/...``)."""

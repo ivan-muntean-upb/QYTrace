@@ -23,12 +23,23 @@ from __future__ import annotations
 import os
 import shutil
 import stat
+import tarfile
 import zipfile
+import zlib
 from pathlib import Path
 
 from qytrace.exceptions import ArchiveSafetyError, DownloadError
 
-__all__ = ["normalize", "safe_member", "assert_extract_size", "safe_extract_zip"]
+__all__ = ["CORRUPT_ARCHIVE_ERRORS", "normalize", "safe_member", "assert_extract_size", "safe_extract_zip"]
+
+#: What the stdlib raises for a damaged or forged archive (bad CRC / size
+#: headers, truncated gzip stream, invalid DEFLATE data).
+CORRUPT_ARCHIVE_ERRORS: tuple[type[BaseException], ...] = (
+    zipfile.BadZipFile,
+    tarfile.TarError,
+    zlib.error,
+    EOFError,
+)
 
 
 def normalize(name: str) -> str:

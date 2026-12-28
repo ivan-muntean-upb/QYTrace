@@ -275,10 +275,10 @@ _ASSET_KINDS = (
 
 
 def _severity_tally(records: list[ToolRecord]) -> dict[str, int]:
-    """How many findings (``kind == vuln``) at each severity."""
+    """How many un-muted findings (``kind == vuln``) at each severity."""
     counts = dict.fromkeys(_SUMMARY_SEVERITIES, 0)
     for record in records:
-        if getattr(record, "kind", "") == "vuln":
+        if getattr(record, "kind", "") == "vuln" and not getattr(record, "muted", None):
             severity = str(getattr(record, "severity", "") or "").lower()
             if severity in counts:
                 counts[severity] += 1
@@ -322,6 +322,9 @@ def _findings_pane(records: list[ToolRecord]) -> Pane | None:
         ),
         "  ",
     )
+    muted = sum(1 for record in records if getattr(record, "muted", None))
+    if muted:
+        severities = join([part for part in (severities, Text(f"muted {muted}", style="muted")) if part.cell_len], "  ")
     if severities.cell_len:
         lines.append(severities)
     assets = _asset_counts(records)

@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from qytrace.exceptions import ChromiumUnsupportedError
+from qytrace.exceptions import ChromiumUnsupportedError, DownloadError
 from qytrace.manager.chromium import ChromiumInstaller, cft_platform, find_chromium
 from qytrace.manager.platform_map import Mapping
 
@@ -127,6 +127,37 @@ class TestInstall:
         result = inst.install(force=True)
         assert result.up_to_date is False
         assert client.downloads
+
+
+    @pytest.mark.parametrize("damage", ["truncated", "no-browser", "offline"])
+    def test_a_failed_update_keeps_the_installed_browser(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, damage: str
+    ) -> None:
+        _installer(tmp_path, _FakeClient(_manifest(), _chrome_zip())).install()
+        good = _chrome_zip()
+        archive = {"truncated": good[: len(good) // 2], "no-browser": _chrome_zip(exe="notes")}.get(damage, good)
+        client = _FakeClient(_manifest("132.0.0.1"), archive)
+        if damage == "offline":
+            def refuse(*_args: object, **_kwargs: object) -> None:
+                raise DownloadError("offline")
+
+            monkeypatch.setattr(client, "download", refuse)
+        inst = _installer(tmp_path, client)
+
+        with pytest.raises(DownloadError):
+            inst.install()
+
+        chrome = inst.executable()
+        assert chrome is not None and Path(chrome).is_file()
+        assert inst.installed_version() == "131.0.6778.85"
+        assert sorted(p.name for p in inst.tools_dir.iterdir()) == [".chromium.install.json", "chromium"]
+
+    def test_an_update_replaces_the_browser(self, tmp_path: Path) -> None:
+        _installer(tmp_path, _FakeClient(_manifest(), _chrome_zip())).install()
+        inst = _installer(tmp_path, _FakeClient(_manifest("132.0.0.1"), _chrome_zip()))
+        result = inst.install()
+        assert (result.version, inst.installed_version()) == ("132.0.0.1", "132.0.0.1")
+        assert str(result.binary) == str(Path(inst.executable() or "").resolve())
 
 
 class TestDebugDiagnostics:

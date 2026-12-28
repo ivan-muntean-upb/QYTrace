@@ -1,0 +1,87 @@
+name: Tools
+
+# The unit tests use fake binaries. This installs the real ones on each system the
+# way a user does, through the launcher, and runs every tool against a local site.
+on:
+  push:
+    paths: &paths
+      - "src/qytrace/manager/**"
+      - "src/qytrace/tools/**"
+      - "src/qytrace/pipeline/**"
+      - "scripts/**"
+      - "start.sh"
+      - "qytrace"
+      - "qytrace.bat"
+      - "registry.yaml"
+      - "tools.lock"
+      - "uv.lock"
+      - "tests/integration/**"
+      - ".github/workflows/tools.yml"
+  pull_request:
+    paths: *paths
+  schedule:
+    - cron: "17 4 * * 1"  # a pinned release can disappear without any change here
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  install-and-run:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-26-intel, macos-latest]
+    env:
+      QYTRACE_REQUIRE_TOOLS: "1"
+      QYTRACE_NO_WT: "1"
+    steps:
+      - uses: actions/checkout@v7
+
+      # Not setup-uv: the launcher's own pinned uv installer is part of the test.
+      - name: First start (macOS, Linux)
+        if: runner.os != 'Windows'
+        run: |
+          ./qytrace status
+          ./qytrace init --no-chromium
+
+      - name: First start (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          .\qytrace.bat status
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          .\qytrace.bat init --no-chromium
+          exit $LASTEXITCODE
+
+      # --force: the runners have Chrome, and only then is the portable one fetched.
+      - name: Portable Chromium
+        shell: bash
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          uv run --no-sync python -m qytrace init gowitness --force
+
+      - name: Install nmap, the one tool QYTrace leaves to the user
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            Linux) sudo apt-get update -q && sudo apt-get install -y -q nmap ;;
+            macOS) brew install nmap ;;
+            Windows) choco install nmap -y --no-progress && echo "C:\Program Files (x86)\Nmap" >> "$GITHUB_PATH" ;;
+          esac
+
+      - name: Run every tool
+        shell: bash
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          uv sync --frozen --extra dev
+          uv run --no-sync python -m qytrace status
+          uv run --no-sync python -m pytest -m integration -q -rs --tb=short
+
+      - name: Unit tests
+        shell: bash
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          uv run --no-sync python -m pytest -q -rf --tb=short

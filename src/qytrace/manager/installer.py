@@ -21,18 +21,23 @@ import shutil
 import stat
 import tarfile
 import uuid
-import zipfile
-import zlib
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from qytrace.exceptions import ChecksumError, DownloadError
+from qytrace.exceptions import ChecksumError, DownloadError, MissingPackageExecutableError
 from qytrace.logging import get_logger
-from qytrace.manager.archive import assert_extract_size, normalize, safe_extract_zip, safe_member
+from qytrace.manager.archive import (
+    CORRUPT_ARCHIVE_ERRORS,
+    assert_extract_size,
+    normalize,
+    safe_extract_zip,
+    safe_member,
+)
 from qytrace.manager.github_client import GitHubClient, GitHubRelease, ReleaseAsset
 from qytrace.manager.packages import FormatError, by_filename
 from qytrace.manager.platform_map import Mapping, asset_patterns
 from qytrace.manager.registry import ToolSpec
+from qytrace.manager.swap import clear_leftovers, remove_tree, swap_in, unlink_or_park
 from qytrace.manager.verify import sha256_hex
 
 if TYPE_CHECKING:  # lock.py imports select_asset from here
@@ -45,16 +50,6 @@ LOG = get_logger("manager.installer")
 #: Upper bound on what an archive may extract to; ``Settings.max_archive_size``
 #: overrides it (``QYTRACE_MAX_ARCHIVE_SIZE`` / ``config.local.yaml``).
 DEFAULT_MAX_ARCHIVE_SIZE = 512 * 1024 * 1024
-
-#: What the stdlib raises for a damaged or forged archive (bad CRC / size
-#: headers, truncated gzip stream, invalid DEFLATE data).
-_CORRUPT_ARCHIVE_ERRORS: tuple[type[BaseException], ...] = (
-    zipfile.BadZipFile,
-    tarfile.TarError,
-    zlib.error,
-    EOFError,
-)
-
 
 #: How release asset names spell each 64-bit architecture (``x64`` is gitleaks').
 _ARCH_TOKENS: dict[str, tuple[str, ...]] = {
@@ -167,14 +162,14 @@ class ToolInstaller:
                 raise ChecksumError(
                     f"SHA-256 mismatch for {asset.name}: tools.lock has {asset.sha256}, got {actual}"
                 )
-            self._clear_leftovers(spec)
+            clear_leftovers(self.tools_dir, spec.name)
             staging.mkdir()
             unpacked = self._extract(spec, archive_path, staging)
             self._make_executable(unpacked)
-            self._swap_in(staging, tool_dir)
+            swap_in(staging, tool_dir)
         finally:
             archive_path.unlink(missing_ok=True)
-            self._remove_tree(staging)  # a failed install's unpacked copy; a swapped-in one is gone
+            remove_tree(staging)  # a failed install's unpacked copy; a swapped-in one is gone
         binary = tool_dir / unpacked.relative_to(staging)
         self._remove_existing_binary(spec, keep=tool_dir)
         self._remove_stale_downloads(spec, keep=archive_path)
@@ -183,10 +178,42 @@ class ToolInstaller:
 
     # -- pipeline ------------------------------------------------------------
     def _extract(self, spec: ToolSpec, archive_path: Path, tool_dir: Path) -> Path:
-        kind = _archive_kind(spec.archive, archive_path.name)
+        self._unpack(_archive_kind(spec.archive, archive_path.name), spec, archive_path, tool_dir)
+        try:
+            return self._locate_binary(spec, tool_dir)
+        except MissingPackageExecutableError:
+            # RustScan's releases wrap the real package: a zip holding one tar.gz.
+            if not self._unwrap(spec, tool_dir):
+                raise
+        return self._locate_binary(spec, tool_dir)
+
+    def _unwrap(self, spec: ToolSpec, tool_dir: Path) -> bool:
+        """Unpack the single archive found in ``tool_dir`` in place, and drop it.
+
+        Called once, when the package's own layer has no executable, so archives
+        nested deeper stay packed. The path and size guards apply to this layer
+        too. ``False`` when there is no archive to open, or more than one.
+        """
+        inner = [
+            path
+            for path in tool_dir.rglob("*")
+            if path.is_file() and (fmt := by_filename(path.name)) and fmt.kind in ("zip", "tar")
+        ]
+        if len(inner) != 1:
+            return False
+        kind = _archive_kind("auto", inner[0].name)
+        # Out of the way under its own name first: a member may be called the same.
+        package = inner[0].rename(tool_dir / f".package-{uuid.uuid4().hex[:8]}")
+        try:
+            self._unpack(kind, spec, package, tool_dir)
+        finally:
+            package.unlink(missing_ok=True)
+        return True
+
+    def _unpack(self, kind: str, spec: ToolSpec, archive_path: Path, tool_dir: Path) -> None:
         try:
             self._extract_kind(kind, spec, archive_path, tool_dir)
-        except _CORRUPT_ARCHIVE_ERRORS as exc:
+        except CORRUPT_ARCHIVE_ERRORS as exc:
             # Truncated download, forged size/CRC headers, bad DEFLATE stream.
             # The stdlib already bounds each member to its declared size, so a
             # header-forged bomb cannot inflate past the limit checked above —
@@ -195,7 +222,6 @@ class ToolInstaller:
         # Ensure everything is executable *before* locating, because just-unpacked
         # zip members carry no exec bit and ensure_binary refuses non-executables.
         self._make_tree_executable(tool_dir)
-        return self._locate_binary(spec, tool_dir)
 
     def _extract_kind(self, kind: str, spec: ToolSpec, archive_path: Path, tool_dir: Path) -> None:
         if kind == "zip":
@@ -251,67 +277,6 @@ class ToolInstaller:
 
         return ensure_binary(tool_dir, spec.name, spec.binary, after_extraction=True)
 
-    def _swap_in(self, staging: Path, tool_dir: Path) -> None:
-        """Put the unpacked new version in ``tool_dir``'s place: the installed one moves
-        aside first and is removed after, and a swap that fails — or is interrupted —
-        puts it back. If even that fails, it stays aside, and the next install puts it
-        back first (:meth:`_clear_leftovers`). (Windows renames a directory even while
-        a tool inside it runs.)"""
-        previous: Path | None = None
-        if tool_dir.exists():
-            previous = tool_dir.with_name(f".{tool_dir.name}.previous-{uuid.uuid4().hex[:8]}")
-            try:
-                tool_dir.rename(previous)
-            except OSError as exc:
-                raise DownloadError(
-                    f"could not move the installed {tool_dir.name} aside: {exc}"
-                ) from exc
-        try:
-            staging.rename(tool_dir)
-        except BaseException as exc:
-            if previous is not None:
-                try:
-                    previous.rename(tool_dir)
-                except OSError as undo:
-                    LOG.warning(
-                        "%s: the installed version stays in %s (%s)", tool_dir.name, previous.name, undo
-                    )
-            if isinstance(exc, OSError):
-                raise DownloadError(
-                    f"could not put the new {tool_dir.name} in place: {exc}"
-                ) from exc
-            raise
-        if previous is not None:
-            self._remove_tree(previous)
-
-    def _clear_leftovers(self, spec: ToolSpec) -> None:
-        """Undo what an interrupted earlier install of this tool left beside it: an
-        installed version it had moved aside goes back in place when nothing took
-        that place; anything else is removed."""
-        tool_dir = self.tools_dir / spec.name
-        for path in sorted(self.tools_dir.glob(f".{spec.name}.previous-*")):
-            if not tool_dir.exists():
-                path.rename(tool_dir)
-            else:
-                self._remove_tree(path)
-        for path in list(self.tools_dir.glob(f".{spec.name}.staging-*")):
-            self._remove_tree(path)
-
-    def _remove_tree(self, path: Path) -> None:
-        """Remove ``path``: a file, or a directory and everything in it.
-
-        A file Windows still holds open is parked under a ``.stale-*`` name (see
-        :meth:`_unlink_or_park`), so it no longer shadows a binary of the same name;
-        ``rmtree`` then leaves it, and its directory, in place.
-        """
-        if path.is_dir():
-            for item in list(path.rglob("*")):
-                if item.is_file():
-                    self._unlink_or_park(item)
-            shutil.rmtree(path, ignore_errors=True)
-        elif path.exists():
-            self._unlink_or_park(path)
-
     def _remove_stale_downloads(self, spec: ToolSpec, *, keep: Path) -> None:
         """Delete archives of *this* tool that earlier installs left at the top level.
 
@@ -323,7 +288,7 @@ class ToolInstaller:
             if path == keep or not path.is_file():
                 continue
             if any(fnmatch.fnmatch(path.name.lower(), pattern) for pattern in patterns):
-                self._unlink_or_park(path)
+                unlink_or_park(path)
 
     def _remove_existing_binary(self, spec: ToolSpec, *, keep: Path) -> None:
         """Remove stale copies of the binary anywhere under ``tools_dir`` but ``keep``.
@@ -340,27 +305,7 @@ class ToolInstaller:
         wanted = {name.lower() for name in names}
         for path in list(self.tools_dir.rglob("*")):
             if path.is_file() and path.name.lower() in wanted and keep not in path.parents:
-                self._unlink_or_park(path)
-
-    @staticmethod
-    def _unlink_or_park(path: Path) -> None:
-        """Delete ``path``; if Windows holds it open (running exe, AV scan), rename it aside.
-
-        Windows refuses to delete a mapped executable but does allow renaming
-        it, so parking the stale file frees its name for the fresh extract; the
-        parked copy is removed if possible and otherwise left as harmless clutter.
-        """
-        try:
-            path.unlink()
-            return
-        except PermissionError:
-            pass
-        parked = path.with_name(f"{path.name}.stale-{uuid.uuid4().hex[:8]}")
-        path.replace(parked)
-        try:
-            parked.unlink()
-        except OSError:  # still locked — a different name, so it no longer shadows the new binary
-            pass
+                unlink_or_park(path)
 
     def _make_executable(self, binary: Path) -> None:
         if os.name == "nt":

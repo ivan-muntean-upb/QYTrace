@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from fnmatch import fnmatchcase
+from ipaddress import IPv6Address
 from urllib.parse import urlsplit
 
 __all__ = ["hostname_of", "in_scope"]
@@ -22,10 +23,15 @@ def hostname_of(target: str) -> str:
     ``192.0.2.10:8080`` (naabu's own ``target`` shape) would otherwise parse as
     ``scheme="192.0.2.10"`` and come back with its port. Anything that does not
     parse as a host is passed through untouched: letting the tool reject it with
-    its own message beats mangling it here.
+    its own message beats mangling it here. A bare IPv6 address is a host already:
+    read as a netloc, ``2001:db8::1`` would come back as the host ``2001``.
     """
     if not target.strip():
         return target
+    try:
+        return str(IPv6Address(target.strip()))
+    except ValueError:
+        pass
     try:
         parsed = urlsplit(target if "://" in target else f"//{target}")
         return parsed.hostname or target

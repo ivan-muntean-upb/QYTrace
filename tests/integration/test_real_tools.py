@@ -1,221 +1,166 @@
 """Integration tests against the REAL precompiled binaries in ``tools_bin/``.
 
-Opt-in: marked ``integration`` and excluded from the default run / CI gate
-(see ``addopts`` in pyproject). Run explicitly with::
+Opt-in: marked ``integration`` and excluded from the default run (see ``addopts``
+in pyproject). Install the tools, then run them explicitly::
 
-    pytest -m integration -q
+    qytrace init && pytest -m integration -q
 
 Why this tier exists
 --------------------
-Every other test drives *fake* shebang scripts, so none of them can catch the
-most common real-world break: an adapter building a command the actual tool
-rejects. That class of bug bit this project repeatedly (subfinder/httpx using
-``-jsonl`` instead of ``-json``, gowitness ``single`` vs ``scan single``,
-gitleaks ``detect`` vs ``dir``, rustscan's greppable format). These tests run
-the genuine binaries and assert they *accept* the adapter's command — a wrong
-flag makes the tool print "flag provided but not defined" / usage and is caught
-immediately.
+Every other test drives *fake* binaries, so none of them can catch the most common
+real-world break: an adapter that builds a command the actual tool rejects, or
+that expects output the tool does not print. These tests run each genuine binary
+through :func:`qytrace.api.run_tool` — the resolution, command, parsing and record
+model a user gets — against a small web site on this machine, and check the
+records. Nothing leaves the machine, except subfinder's queries.
 
-Each test skips cleanly when its binary is missing, and network-dependent tests
-skip when offline, so the suite never hard-fails on a machine that simply lacks
-a tool or connectivity.
+A tool that is not installed skips its test; with ``QYTRACE_REQUIRE_TOOLS=1`` (the
+``tools`` CI workflow) it fails instead, so the tier cannot turn green by skipping.
 """
 
 from __future__ import annotations
 
-import contextlib
-import socket
-import subprocess
+import os
 import threading
 from collections.abc import Iterator
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
 
-from qytrace.manager.registry import ToolSpec
-from qytrace.pipeline.executor import run_stage
-from qytrace.plugin import BaseTool, ToolContext
-from qytrace.tools import adapter_for
+from qytrace import api
+from qytrace.config import Settings
+from qytrace.exceptions import QYTraceError
+from qytrace.tools.gowitness import _find_chrome
 
 pytestmark = pytest.mark.integration
 
-_REPO_ROOT = Path(__file__).resolve().parent.parent.parent
-_TOOLS_DIR = _REPO_ROOT / "tools_bin"
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+_REQUIRED = os.environ.get("QYTRACE_REQUIRE_TOOLS") == "1"
 
-#: Substrings that mean the real tool REJECTED the adapter's command. This is
-#: exactly the failure mode fake-binary tests cannot see.
-_FLAG_REJECTIONS = (
-    "flag provided but not defined",
-    "unknown command",
-    "unknown flag",
-    "unknown shorthand flag",
-    "Either -w or --input-cmd",  # ffuf: missing wordlist
-)
+_PAGES = {
+    "/": ("text/html", "<html><head><title>Lab Home</title></head><body>hello</body></html>"),
+    "/robots.txt": ("text/plain", "User-agent: *\n"),
+}
 
 
-def _binary(name: str) -> Path | None:
-    for candidate in (_TOOLS_DIR / f"{name}.exe", _TOOLS_DIR / name):
-        if candidate.is_file():
-            return candidate
-    return None
+class _Site(BaseHTTPRequestHandler):
+    def do_GET(self) -> None:
+        kind, body = _PAGES.get(self.path, ("text/plain", "not found"))
+        self.send_response(200 if self.path in _PAGES else 404)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body.encode())
+
+    do_HEAD = do_GET
+
+    def log_message(self, format: str, *args: object) -> None:
+        pass
 
 
-def _adapter(name: str) -> BaseTool:
-    binary = _binary(name)
-    if binary is None:
-        pytest.skip(f"{name}: binary not present in tools_bin/ (run `qytrace init {name}`)")
-    spec = ToolSpec(name=name, repo=f"org/{name}", asset_patterns=[], binary=name)
-    return adapter_for(spec, binary)
-
-
-def _online(host: str = "example.com", port: int = 443, timeout: float = 3.0) -> bool:
-    try:
-        with socket.create_connection((host, port), timeout=timeout):
-            return True
-    except OSError:
-        return False
-
-
-def _require_online() -> None:
-    if not _online():
-        pytest.skip("no network connectivity")
-
-
-def _run(cmd: list[str], timeout: float) -> tuple[int | None, str]:
-    """Run the real tool; return (returncode, stdout+stderr).
-
-    A timeout is treated as success for flag-acceptance purposes: the tool was
-    happily working (not rejecting our flags) when we cut it off.
-    """
-    try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)
-        return proc.returncode, (proc.stdout or "") + (proc.stderr or "")
-    except subprocess.TimeoutExpired as exc:
-        def _decode(blob: object) -> str:
-            if isinstance(blob, bytes):
-                return blob.decode("utf-8", "replace")
-            return "" if blob is None else str(blob)
-
-        return None, _decode(exc.stdout) + _decode(exc.stderr)
-
-
-def _assert_flags_accepted(name: str, blob: str) -> None:
-    for signature in _FLAG_REJECTIONS:
-        assert signature not in blob, f"{name} rejected the adapter's command ({signature!r}):\n{blob[:500]}"
-
-
-@contextlib.contextmanager
-def _open_port() -> Iterator[int]:
-    """A throwaway TCP listener on 127.0.0.1 so a port scan has a real hit."""
-    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    srv.bind(("127.0.0.1", 0))
-    srv.listen(8)
-    srv.settimeout(0.3)
-    stop = threading.Event()
-
-    def _accept() -> None:
-        while not stop.is_set():
-            try:
-                conn, _ = srv.accept()
-                conn.close()
-            except OSError:
-                pass
-
-    thread = threading.Thread(target=_accept, daemon=True)
+@pytest.fixture(scope="module")
+def port() -> Iterator[int]:
+    """The port of a web site on 127.0.0.1 — one of the 100 naabu scans by default."""
+    for number in (8080, 8000, 8888, 8443, 8081, 5000):
+        try:
+            server = ThreadingHTTPServer(("127.0.0.1", number), _Site)
+            break
+        except OSError:
+            continue
+    else:
+        pytest.skip("no usual web port is free on this machine")
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
+    yield number
+    server.shutdown()
+    server.server_close()
+
+
+@pytest.fixture
+def settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Settings:
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
+    return Settings(
+        root_dir=_REPO_ROOT, tools_dir=_REPO_ROOT / "tools_bin", reports_dir=tmp_path / "reports", stage_timeout=120
+    )
+
+
+def _missing(reason: str) -> None:
+    if _REQUIRED:
+        pytest.fail(reason)
+    pytest.skip(reason)
+
+
+def _run(tool: str, settings: Settings, **kwargs: object) -> api.RunOutcome:
     try:
-        yield srv.getsockname()[1]
-    finally:
-        stop.set()
-        srv.close()
-        thread.join(timeout=1.0)
+        outcome = api.run_tool(tool, settings=settings, **kwargs)  # type: ignore[arg-type]
+    except QYTraceError as exc:
+        _missing(f"{exc} (run `qytrace init {tool}`)")
+        raise  # unreachable: _missing never returns
+    (node,) = outcome.result.nodes
+    assert node.ok, f"{tool} failed: {node.error}"
+    return outcome
 
 
-# -- ProjectDiscovery web/OSINT tools (network) --------------------------------
-def test_subfinder_command_accepted() -> None:
-    _require_online()
-    adapter = _adapter("subfinder")
-    cmd = adapter.build_cmd(ToolContext(target="example.com"))
-    code, blob = _run(cmd, timeout=60)
-    _assert_flags_accepted("subfinder", blob)
-    assert code in (0, None), f"subfinder exited {code}: {blob[:300]}"
+def test_httpx_reads_the_page(settings: Settings, port: int) -> None:
+    (page,) = _run("httpx", settings, target=f"http://127.0.0.1:{port}").result.records
+    assert (page.kind, page.status_code, page.title) == ("http", 200, "Lab Home")  # type: ignore[attr-defined]
 
 
-def test_httpx_probes_and_parses_a_record() -> None:
-    _require_online()
-    adapter = _adapter("httpx")
-    cmd = adapter.build_cmd(ToolContext(target="https://example.com"))
-    code, blob = _run(cmd, timeout=60)
-    _assert_flags_accepted("httpx", blob)
-    assert code == 0
-    assert '"status_code"' in blob or '"url"' in blob
+def test_ffuf_finds_a_file_with_the_bundled_wordlist(settings: Settings, port: int) -> None:
+    records = _run("ffuf", settings, target=f"http://127.0.0.1:{port}").result.records
+    assert f"http://127.0.0.1:{port}/robots.txt" in {r.target for r in records}
 
 
-def test_nuclei_command_accepted() -> None:
-    _require_online()
-    adapter = _adapter("nuclei")
-    cmd = adapter.build_cmd(ToolContext(target="https://example.com"))
-    # nuclei scans for minutes; a short window is enough to prove it accepted
-    # our flags and started rather than bailing on a bad flag.
-    _code, blob = _run(cmd, timeout=25)
-    _assert_flags_accepted("nuclei", blob)
+@pytest.mark.parametrize("tool", ["naabu", "rustscan"])
+def test_a_port_scanner_finds_the_open_port(tool: str, settings: Settings, port: int) -> None:
+    records = _run(tool, settings, target="127.0.0.1").result.records
+    assert f"127.0.0.1:{port}" in {r.target for r in records if r.kind == "port"} | {
+        f"{r.target}:{number}" for r in records for number in getattr(r, "ports_list", "").split(",")
+    }
 
 
-def test_ffuf_command_accepted(tmp_path: Path) -> None:
-    _require_online()
-    wordlist = tmp_path / "words.txt"
-    wordlist.write_text("index\nrobots.txt\nadmin\n", encoding="utf-8")
-    adapter = _adapter("ffuf")
-    cmd = adapter.build_cmd(ToolContext(target="https://example.com", extra_input=str(wordlist)))
-    code, blob = _run(cmd, timeout=60)
-    _assert_flags_accepted("ffuf", blob)
-    assert code == 0, f"ffuf exited {code}: {blob[:300]}"
+def test_nmap_names_the_service_on_the_scanned_address(settings: Settings, port: int) -> None:
+    (service,) = _run("nmap", settings, target=f"127.0.0.1:{port}").result.records
+    assert (service.kind, service.target) == ("service", f"127.0.0.1:{port}")
 
 
-# -- Port scanners (local, deterministic) --------------------------------------
-def test_rustscan_command_accepted() -> None:
-    adapter = _adapter("rustscan")
-    with _open_port() as port:
-        cmd = adapter.build_cmd(ToolContext(target=f"127.0.0.1:{port}"))
-        code, blob = _run(cmd, timeout=60)
-    _assert_flags_accepted("rustscan", blob)
-    assert code in (0, None)
-
-
-def test_naabu_command_accepted() -> None:
-    adapter = _adapter("naabu")
-    cmd = adapter.build_cmd(ToolContext(target="127.0.0.1"))
-    code, blob = _run(cmd, timeout=60)
-    if code in (126, 127) or "permission denied" in blob.lower():
-        pytest.skip("naabu needs elevated privileges / raw sockets here")
-    _assert_flags_accepted("naabu", blob)
-
-
-# -- gitleaks (local, exercises the buffered JSON-array parse) ------------------
-async def test_gitleaks_finds_a_planted_secret(tmp_path: Path) -> None:
-    adapter = _adapter("gitleaks")
-    (tmp_path / "leak.txt").write_text(
-        'gitlab_token = "glpat-12345678901234567890"\n', encoding="utf-8"
+def test_nuclei_accepts_the_command(settings: Settings, port: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """With a template of our own as its whole library: the public one is a large download."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    template = tmp_path / "nuclei-templates" / "http" / "lab-title.yaml"
+    template.parent.mkdir(parents=True)
+    template.write_text(
+        "id: lab-title\ninfo: {name: Lab page, author: qa, severity: medium, tags: lab}\n"
+        "http:\n  - method: GET\n    path: ['{{BaseURL}}']\n"
+        "    matchers: [{type: word, words: ['Lab Home']}]\n",
+        encoding="utf-8",
     )
-    cmd = adapter.build_cmd(ToolContext(target=str(tmp_path)))
-    records = await run_stage(
-        cmd,
-        tool="gitleaks",
-        stage="secrets",
-        context=None,
-        parse_buffer=adapter.parse_output if adapter.buffered else None,
-    )
-    assert any(r.kind == "secret" for r in records), "gitleaks did not report the planted secret"
+    records = _run("nuclei", settings, target=f"http://127.0.0.1:{port}", severity="medium", tags="lab").result.records
+    assert [(r.kind, r.severity, r.name) for r in records] == [("vuln", "medium", "Lab page")]  # type: ignore[attr-defined]
 
 
-# -- gowitness (local, needs a headless Chrome) --------------------------------
-def test_gowitness_command_accepted() -> None:
-    from qytrace.tools.gowitness import _find_chrome
+def test_gitleaks_finds_a_planted_secret_and_hides_it(settings: Settings, tmp_path: Path) -> None:
+    secret = "glpat-" + "1a2B3c4D5e6F7g8H9i0J"
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "leak.txt").write_text(f'gitlab_token = "{secret}"\n', encoding="utf-8")
+    records = _run("gitleaks", settings, target=str(source)).result.records
+    assert [r.kind for r in records] == ["secret"]
+    assert secret not in records[0].model_dump_json()
 
-    if _find_chrome() is None:
-        pytest.skip("gowitness needs a headless Chrome/Chromium, none found")
-    _require_online()
-    adapter = _adapter("gowitness")
-    cmd = adapter.build_cmd(ToolContext(target="https://example.com"))
-    _code, blob = _run(cmd, timeout=90)
-    _assert_flags_accepted("gowitness", blob)
+
+def test_gowitness_saves_a_screenshot_the_report_shows(settings: Settings, port: int) -> None:
+    if _find_chrome(settings.tools_dir) is None:
+        _missing("gowitness needs a headless Chrome/Chromium, none found")
+    outcome = _run("gowitness", settings, target=f"http://127.0.0.1:{port}", save=True)
+    (shot,) = outcome.result.records
+    assert (shot.kind, shot.status_code, shot.title) == ("screenshot", 200, "Lab Home")  # type: ignore[attr-defined]
+    name = shot.filename  # type: ignore[attr-defined]
+    assert (outcome.session_dir / "screenshots" / name).is_file()
+    assert name in outcome.reports["html"].read_text(encoding="utf-8")
+
+
+def test_subfinder_accepts_the_command(settings: Settings) -> None:
+    _run("subfinder", settings, target="example.com")

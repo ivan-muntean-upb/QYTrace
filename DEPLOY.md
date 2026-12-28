@@ -35,7 +35,7 @@ cd /path/to/your/checkout
 uv tool install --editable .          # puts `qytrace` on PATH (uv tool update-shell if needed)
 
 qytrace init                          # downloads the arm64 tool binaries
-qytrace status                        # should show 8/8 ready (chromium: present)
+qytrace status                        # 8/9 ready (nmap is yours to install: apt install nmap)
 qytrace pipeline recon-to-vuln --target example.com
 ```
 

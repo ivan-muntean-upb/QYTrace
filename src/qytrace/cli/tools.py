@@ -114,6 +114,7 @@ def init_cmd(
             settings, manager.registry, manager.mapping, lock_path=manager.lock_path, plugins=manager.plugins
         )
 
+    _require_known(tools or [], manager)
     requested = tools or manager.registry.names()
     # A local tool (source: local) is the user's to install — never downloaded.
     for name in [n for n in requested if manager.spec(n).is_local]:
@@ -170,6 +171,15 @@ def init_cmd(
         console.print(f"[warn]{ok} ready, {failed} failed.[/warn]")
         raise typer.Exit(1)
     console.print(f"[ok]Done: {ok} tool(s) ready.[/ok]")
+
+
+def _require_known(names: list[str], manager: ToolManager) -> None:
+    """Exit with code 2, before anything is touched, when a name is not in the registry."""
+    for name in names:
+        if name not in manager.registry:
+            console.print(f"[err]Unknown tool {escape(repr(name))}.[/err] Known: {', '.join(manager.registry.names())}")
+            manager.close()
+            raise typer.Exit(2)
 
 
 def _locked_tags(manager: ToolManager) -> dict[str, str]:
@@ -251,11 +261,8 @@ def lock_cmd(
         manager = ToolManager(
             settings, manager.registry, manager.mapping, lock_path=manager.lock_path, plugins=manager.plugins
         )
+    _require_known(tools or [], manager)
     for name in tools or []:
-        if name not in manager.registry:
-            console.print(f"[err]Unknown tool {escape(repr(name))}.[/err] Known: {', '.join(manager.registry.names())}")
-            manager.close()
-            raise typer.Exit(2)
         if manager.spec(name).is_local:
             console.print(f"[muted]{name} is a local tool — nothing to lock; skipping.[/muted]")
     console.print(Text.assemble(("Locking tools into ", "info"), (str(manager.lock_path), "tool")))

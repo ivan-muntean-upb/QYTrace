@@ -19,15 +19,16 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import stat
+import uuid
 from pathlib import Path
 
 from qytrace.exceptions import ChromiumUnsupportedError, DownloadError
 from qytrace.logging import get_logger
-from qytrace.manager.archive import safe_extract_zip
+from qytrace.manager.archive import CORRUPT_ARCHIVE_ERRORS, safe_extract_zip
 from qytrace.manager.github_client import GitHubClient
 from qytrace.manager.platform_map import Mapping
+from qytrace.manager.swap import clear_leftovers, remove_tree, swap_in
 
 __all__ = ["ChromiumInstaller", "ChromiumInstallResult", "cft_platform", "find_chromium"]
 
@@ -157,7 +158,9 @@ class ChromiumInstaller:
         """Ensure the Stable Chromium build is present; download it if missing.
 
         Skips the download when the recorded version already matches and the
-        executable is on disk, unless ``force``.
+        executable is on disk, unless ``force``. The new build is unpacked beside
+        the installed one and replaces it only once complete, so a failed download
+        or a damaged archive leaves a working browser in place.
         """
         version, url = self.resolve()
         existing = self.executable()
@@ -167,21 +170,27 @@ class ChromiumInstaller:
 
         chromium_dir = self.tools_dir / CHROMIUM_DIR_NAME
         archive = self.tools_dir / f"chrome-{cft_platform(self.mapping)}.zip"
-        self._state_path().unlink(missing_ok=True)
+        staging = self.tools_dir / f".{CHROMIUM_DIR_NAME}.staging-{uuid.uuid4().hex[:8]}"
         try:
             self.client.download(url, archive)
-            self._reset_dir(chromium_dir)
-            safe_extract_zip(archive, chromium_dir, max_size=self.max_extract)
+            clear_leftovers(self.tools_dir, CHROMIUM_DIR_NAME)
+            staging.mkdir()
+            try:
+                safe_extract_zip(archive, staging, max_size=self.max_extract)
+            except CORRUPT_ARCHIVE_ERRORS as exc:
+                raise DownloadError(f"corrupt archive {archive.name}: {exc}") from exc
+            unpacked = _locate_chrome(staging, self.mapping.os_name)
+            if unpacked is None:
+                raise DownloadError(
+                    f"Chromium archive for {self.mapping.label} contained no "
+                    f"{_chrome_exe_names(self.mapping.os_name)[0]} executable."
+                )
+            self._make_executable(unpacked)
+            swap_in(staging, chromium_dir)
         finally:
             archive.unlink(missing_ok=True)
-
-        binary = _locate_chrome(chromium_dir, self.mapping.os_name)
-        if binary is None:
-            raise DownloadError(
-                f"Chromium archive for {self.mapping.label} contained no "
-                f"{_chrome_exe_names(self.mapping.os_name)[0]} executable."
-            )
-        self._make_executable(binary)
+            remove_tree(staging)
+        binary = chromium_dir / unpacked.relative_to(staging)
         self._write_state(version, binary)
         LOG.debug("chromium: installed %s -> %s", version, binary)
         return ChromiumInstallResult(binary.resolve(), version)
@@ -215,13 +224,6 @@ class ChromiumInstaller:
         )
 
     # -- helpers -------------------------------------------------------------
-    @staticmethod
-    def _reset_dir(path: Path) -> None:
-        """Empty ``path`` so nothing from a previous Chromium survives the reinstall."""
-        if path.is_dir():
-            shutil.rmtree(path, ignore_errors=True)
-        path.mkdir(parents=True, exist_ok=True)
-
     @staticmethod
     def _make_executable(binary: Path) -> None:
         if os.name == "nt":

@@ -176,7 +176,7 @@ The external httpx program and the Python package of the same name have separate
 - **GitHub** means QYTrace checks the workspace copy under `tools_bin/`. The tool lock records platform-specific release files and their checksums.
 - **System** includes the Python interpreter, uv and applicable companion programs such as Chromium. **Python packages** shows direct runtime dependencies.
 
-The archive reader handles ZIP, TAR and TAR with gzip, bzip2 or XZ compression. TAR with Zstandard requires Python 3.14+ with Zstandard support. Extraction covers one archive layer. DMG, PKG, MSI, 7z, RAR and standalone compressed streams are identified only. File signatures are hints about the format and do not verify the contents.
+The archive reader handles ZIP, TAR and TAR with gzip, bzip2 or XZ compression. TAR with Zstandard requires Python 3.14+ with Zstandard support. Extraction covers one archive layer, plus one more when a package only wraps a single inner archive, as RustScan's do. DMG, PKG, MSI, 7z, RAR and standalone compressed streams are identified only. File signatures are hints about the format and do not verify the contents.
 
 ## Settings
 
@@ -209,7 +209,7 @@ The [configuration reference](docs/guide.md#configuration) covers workspace path
 | --- | --- |
 | `command not found: qytrace` in a new terminal | The shell cannot find the bare command. Use the launcher in the project directory. |
 | `Select tool or action` rejects a command | You are inside the menu. Use a menu key or exit with `q` before entering a terminal command. |
-| Different counts in two copies | Each checkout has its own environment and tools folder. Check the folder at the top of **Dependencies**. |
+| Different counts in two copies | Each checkout has its own environment and tools folder. Check the folder at the top of **Dependencies**. A copied or moved checkout rebuilds its environment on the next start. |
 | `missing`, `blocked` or `review` | Read the row details. The program may be absent, the file may be unusable or the installation record may disagree with the current workspace. |
 | An older failure has no recorded step | Earlier versions grouped several errors together. The history cannot recover the exact stage. |
 | The output directory already exists | Pick a new name for `--save`. Existing reports are preserved. |

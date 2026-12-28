@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import gc
+import json
 from pathlib import Path
 
 import pytest
@@ -185,6 +187,58 @@ def test_gitleaks_empty_report_yields_no_records() -> None:
     assert adapter.parse_output("") == []  # type: ignore[attr-defined]
 
 
+class TestGowitnessAdapter:
+    """gowitness 3 prints bare URLs; what it knows of a page is in its JSONL file."""
+
+    @pytest.fixture(autouse=True)
+    def _chrome(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr("qytrace.tools.gowitness._find_chrome", lambda tools_dir=None: "chrome")
+
+    @staticmethod
+    def _run(adapter: object, url: str, lines: str | None) -> str:
+        """Build the command for ``url`` and write what gowitness would; return its stdout."""
+        cmd = adapter.build_cmd(ToolContext(target=url))  # type: ignore[attr-defined]
+        assert "--write-stdout" in cmd and "--write-jsonl" in cmd
+        if lines is not None:
+            Path(cmd[cmd.index("--write-jsonl-file") + 1]).write_text(lines, encoding="utf-8")
+        return url + "\n"
+
+    def test_a_page_gets_its_details_from_its_own_result_file(self) -> None:
+        adapter = _adapter("gowitness")
+        printed = {
+            url: self._run(
+                adapter, url,
+                json.dumps({"url": url, "file_name": f"{name}.jpeg", "response_code": 200, "title": name}) + "\n",
+            )
+            for name, url in (("a", "https://a.example"), ("b", "https://b.example"))
+        }
+        for name in ("b", "a"):  # they finish in any order
+            url = f"https://{name}.example"
+            (rec,) = adapter.parse_output(printed[url])  # type: ignore[attr-defined]
+            assert (rec.kind, rec.target, rec.title, rec.filename, rec.status_code) == (
+                "screenshot", url, name, f"{name}.jpeg", 200,
+            )
+
+    def test_a_captured_page_without_a_result_file_is_still_a_record(self) -> None:
+        adapter = _adapter("gowitness")
+        (rec,) = adapter.parse_output(self._run(adapter, "https://a.example", None))  # type: ignore[attr-defined]
+        assert (rec.kind, rec.target) == ("screenshot", "https://a.example")
+
+    def test_an_unreachable_page_is_no_record(self) -> None:
+        adapter = _adapter("gowitness")
+        self._run(adapter, "https://a.example", "")
+        assert adapter.parse_output("") == []  # type: ignore[attr-defined]
+
+    def test_the_result_files_go_with_the_adapter(self) -> None:
+        adapter = _adapter("gowitness")
+        cmd = adapter.build_cmd(ToolContext(target="https://a.example"))  # type: ignore[attr-defined]
+        folder = Path(cmd[cmd.index("--write-jsonl-file") + 1]).parent
+        assert folder.is_dir()
+        del adapter
+        gc.collect()
+        assert not folder.exists()
+
+
 class TestNmapAdapter:
     """nmap does service/version detection on a discovered open port (buffered XML)."""
 
@@ -258,6 +312,31 @@ class TestNmapAdapter:
             '</ports></host></nmaprun>'
         )
         assert [r.port for r in self._nmap().parse_output(xml)] == [80]  # type: ignore[attr-defined]
+
+    def test_a_reverse_dns_name_is_not_the_scanned_host(self) -> None:
+        """Scanning an IP must not put the name its PTR record gives in the inventory."""
+        xml = self._XML.replace('type="user"', 'type="PTR"')
+        assert [r.target for r in self._nmap().parse_output(xml)] == [  # type: ignore[attr-defined]
+            "93.184.216.34:22", "93.184.216.34:80",
+        ]
+
+    @pytest.mark.parametrize(
+        ("target", "address", "port"),
+        [
+            ("[2001:db8::1]:8080", "2001:db8::1", "8080"),  # naabu's own target shape
+            ("http://[2001:db8::1]:8080/x", "2001:db8::1", "8080"),
+            ("[2001:db8::1]", "2001:db8::1", None),
+            ("2001:db8::1", "2001:db8::1", None),
+        ],
+    )
+    def test_an_ipv6_target_is_scanned_as_one(self, target: str, address: str, port: str | None) -> None:
+        command = self._nmap().build_cmd(ToolContext(target=target))  # type: ignore[attr-defined]
+        assert "-6" in command and address in command
+        assert (command[command.index("-p") + 1] if "-p" in command else None) == port
+
+    def test_an_ipv6_service_keeps_its_address_apart_from_the_port(self) -> None:
+        xml = self._XML.replace('type="user"', 'type="PTR"').replace("93.184.216.34", "2001:db8::1")
+        assert self._nmap().parse_output(xml)[0].target == "[2001:db8::1]:22"  # type: ignore[attr-defined]
 
     def test_malformed_or_empty_xml_yields_no_records(self) -> None:
         assert self._nmap().parse_output("not xml <<<") == []  # type: ignore[attr-defined]
@@ -566,3 +645,17 @@ def test_ffuf_is_given_the_wordlist_with_its_home_expanded(tmp_path: Path, monke
     )
 
     assert command[command.index("-w") + 1] == str(tmp_path / "words.txt")
+
+
+@pytest.mark.parametrize(
+    ("target", "host"),
+    [
+        ("2001:db8::1", "2001:db8::1"),
+        ("::1", "::1"),
+        ("[2001:db8::1]:8080", "2001:db8::1"),
+        ("http://[2001:db8::1]:8080/x", "2001:db8::1"),
+        ("192.0.2.10:8080", "192.0.2.10"),
+    ],
+)
+def test_the_host_of_an_address(target: str, host: str) -> None:
+    assert hostname_of(target) == host

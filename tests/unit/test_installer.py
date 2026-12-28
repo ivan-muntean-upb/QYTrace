@@ -14,7 +14,13 @@ from pathlib import Path
 import pytest
 
 from qytrace.core.workspace import binary_on_disk
-from qytrace.exceptions import ChecksumError, DownloadError, ToolNotFoundError
+from qytrace.exceptions import (
+    ArchiveSafetyError,
+    ChecksumError,
+    DownloadError,
+    QYTraceError,
+    ToolNotFoundError,
+)
 from qytrace.manager.diagnostics import failure_code
 from qytrace.manager.github_client import GitHubRelease, ReleaseAsset
 from qytrace.manager.installer import InstallResult, ToolInstaller, select_asset
@@ -127,6 +133,60 @@ class TestArchiveBombs:
 
         with pytest.raises(DownloadError, match="corrupt"):
             _install(installer, _spec(archive="tar"), archive, "subfinder_1.0.0_linux_amd64.tar.gz")
+
+
+def _targz_bytes(members: dict[str, bytes]) -> bytes:
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as tf:
+        for name, data in members.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tf.addfile(info, io.BytesIO(data))
+    return buffer.getvalue()
+
+
+class TestWrappedPackage:
+    """RustScan 2.4.1 ships its Linux x64 and macOS builds as a zip around a tar.gz."""
+
+    SCRIPT = b"#!/bin/sh\necho ok\n"
+
+    def _install(self, tmp_path: Path, archive: bytes, **kwargs: int) -> InstallResult:
+        spec = _spec("rustscan", repo="RustScan/RustScan", binary="rustscan", archive="auto")
+        installer = _installer(tmp_path, _FakeClient(archive), Mapping("darwin", "arm64"), **kwargs)
+        return _install(installer, spec, archive, "aarch64-macos-rustscan.tar.gz.zip")
+
+    @pytest.mark.parametrize("member", ["rustscan", "target/release/rustscan", "pkg.tar.gz"])
+    def test_the_inner_package_is_unpacked(self, tmp_path: Path, member: str) -> None:
+        members = {"rustscan": self.SCRIPT, member: self.SCRIPT}
+        result = self._install(tmp_path, _zip_bytes({"pkg.tar.gz": _targz_bytes(members)}))
+
+        assert result.binary.name == "rustscan" and result.binary.read_bytes() == self.SCRIPT
+        assert os.name == "nt" or result.binary.stat().st_mode & stat.S_IXUSR
+        left = {path.name for path in (tmp_path / "tools_bin" / "rustscan").rglob("*") if path.is_file()}
+        assert left == {Path(name).name for name in members}  # the inner archive is gone
+
+    def test_an_inner_member_cannot_escape(self, tmp_path: Path) -> None:
+        archive = _zip_bytes({"pkg.tar.gz": _targz_bytes({"../../evil": b"x", "rustscan": self.SCRIPT})})
+        with pytest.raises(ArchiveSafetyError):
+            self._install(tmp_path, archive)
+        assert not list(tmp_path.rglob("evil"))
+
+    def test_the_size_limit_covers_the_inner_package(self, tmp_path: Path) -> None:
+        archive = _zip_bytes({"pkg.tar.gz": _targz_bytes({"rustscan": b"A" * 100_000})})
+        with pytest.raises(DownloadError, match="limit"):
+            self._install(tmp_path, archive, max_archive_size=50_000)
+
+    @pytest.mark.parametrize("layers", ["two-packages", "too-deep", "corrupt"])
+    def test_what_is_not_one_wrapped_package_is_refused(self, tmp_path: Path, layers: str) -> None:
+        package = _targz_bytes({"rustscan": self.SCRIPT})
+        members = {
+            "two-packages": {"a.tar.gz": package, "b.tar.gz": package},
+            "too-deep": {"a.tar.gz": _targz_bytes({"b.tar.gz": package})},
+            "corrupt": {"a.tar.gz": package[: len(package) // 2]},
+        }[layers]
+        with pytest.raises(QYTraceError):
+            self._install(tmp_path, _zip_bytes(members))
+        assert not list((tmp_path / "tools_bin").iterdir())
 
 
 class TestDebugDiagnostics:

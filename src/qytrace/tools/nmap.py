@@ -35,8 +35,12 @@ class NmapTool(BaseTool):
         """``example.com:22`` -> ``("example.com", "22")``; a bare host/URL -> ``(host, None)``.
 
         Only a trailing ``:<digits>`` on an otherwise scheme-less target is read
-        as the port; a URL keeps its own port via :func:`hostname_of`.
+        as the port — after the brackets for an IPv6 address (``[::1]:22``); a URL
+        keeps its own port via :func:`hostname_of`.
         """
+        if target.startswith("["):
+            address, _, port = target[1:].partition("]")
+            return address, port[1:] if port.startswith(":") and port[1:].isdigit() else None
         if "://" not in target and target.count(":") == 1:
             host, _, port = target.partition(":")
             if port.isdigit():
@@ -46,6 +50,8 @@ class NmapTool(BaseTool):
         if "://" in target:
             tail = target.split("://", 1)[1]
             hostport = tail.split("/", 1)[0]
+            if hostport.startswith("["):
+                return NmapTool._split(hostport)
             if hostport.count(":") == 1 and hostport.rsplit(":", 1)[1].isdigit():
                 return parsed, hostport.rsplit(":", 1)[1]
         return parsed, None
@@ -54,6 +60,8 @@ class NmapTool(BaseTool):
         target = ctx.target or ""
         host, port = self._split(target)
         cmd = [str(self.binary), "-sV", "-Pn"]
+        if ":" in host:  # an IPv6 address: without -6 nmap scans nothing and still exits 0
+            cmd.append("-6")
         if port is not None:
             cmd += ["-p", port]
         cmd += [host, "-oX", "-", *self.static_flags()]
@@ -108,7 +116,7 @@ class NmapTool(BaseTool):
                         tunnel=service_el.get("tunnel", ""),
                         cpe=[cpe.text for cpe in service_el.findall("cpe") if cpe.text],
                         service_detail=detail,
-                        target=f"{host}:{portid}",
+                        target=f"[{host}]:{portid}" if ":" in host else f"{host}:{portid}",
                         kind="service",
                     )
                 )
@@ -116,10 +124,13 @@ class NmapTool(BaseTool):
 
     @staticmethod
     def _host_name(host_el: Element) -> str:
-        """The scanned host: its hostname when nmap reports one, else its address."""
-        hostname = host_el.find("./hostnames/hostname")
-        if hostname is not None and hostname.get("name"):
-            return hostname.get("name", "")
+        """The scanned host: the hostname nmap was given, else its address.
+
+        A ``PTR`` name is what reverse DNS says about the address. For a scanned
+        IP it would list a second host, one nobody asked to scan."""
+        for hostname in host_el.findall("./hostnames/hostname"):
+            if hostname.get("name") and hostname.get("type") != "PTR":
+                return hostname.get("name", "")
         address = host_el.find("address")
         return address.get("addr", "") if address is not None else ""
 

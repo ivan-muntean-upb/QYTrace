@@ -1325,17 +1325,21 @@ checked on its own platform. The same ruff and mypy can run on commit:
 `uvx pre-commit install` (the config is `.pre-commit-config.yaml`).
 Dependabot updates `uv.lock` and the action versions weekly.
 
-A separate **opt-in layer** runs the *real* binaries from `tools_bin/` against
-`localhost`/`example.com` and catches mismatches between the adapters and the
-real CLI flags (exactly the bugs the fake tests miss). It is marked
-`integration`, excluded from the regular run and started explicitly:
+A separate **opt-in layer** runs the *real* binaries from `tools_bin/` against a
+small web site on `127.0.0.1` and checks the records they produce. It catches
+mismatches between the adapters and the real flags and output (exactly the bugs
+the fake tests miss). It is marked `integration`, excluded from the regular run
+and started explicitly:
 
 ```bash
+qytrace init
 uv run pytest -m integration -q
 ```
 
-Each such test is skipped cleanly if the binary or the network is missing, so
-the layer does not "go red" on a machine without the tool or without internet.
+A test whose tool is not installed is skipped. With `QYTRACE_REQUIRE_TOOLS=1` it
+fails instead. The `tools` workflow (`.github/workflows/tools.yml`) runs the layer
+that way on Linux, Windows and macOS after a clean install with the launcher, when
+the installers, adapters or `tools.lock` change and once a week.
 
 ## Layout
 

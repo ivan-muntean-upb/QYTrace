@@ -2372,6 +2372,22 @@ class TestSummaryDetail:
         # critical before high; the info-level finding is not "fix first"
         assert [getattr(r, "name", "") for r in worst] == ["SQL injection", "XSS"]
 
+    def test_a_muted_finding_is_counted_apart_from_the_severities(self) -> None:
+        from rich.console import Console
+
+        from qytrace.pipeline.schemas import NucleiResult
+
+        records = [
+            NucleiResult(tool="nuclei", target="https://a/x", kind="vuln", template_id=name,
+                         info={"name": name, "severity": "high"}, muted=muted)
+            for name, muted in (("open", None), ("accepted", {"reason": "accepted_risk"}))
+        ]
+        assert cli._severity_tally(records)["high"] == 1
+        console = Console(width=100, record=True, file=io.StringIO())
+        console.print(cli._findings_pane(records).body)
+        shown = console.export_text()
+        assert "high 1" in shown and "muted 1" in shown
+
     def test_fix_first_skips_a_muted_finding(self) -> None:
         _fix_first = cli._fix_first
         from qytrace.pipeline.schemas import NucleiResult
@@ -2834,6 +2850,15 @@ class TestCleanInterface:
         assert 'if not "%~1"=="" goto run_here' in bat  # commands with arguments stay in place
         sh = (root / "start.sh").read_text(encoding="utf-8")
         assert "cli prepare" not in sh and "qytrace" in sh
+
+
+class TestInitUnknownTool:
+    def test_an_unknown_tool_is_a_usage_error_before_any_install(self, fake_github: object) -> None:
+        result = runner.invoke(app, ["init", "pinme", "nosuch"])
+
+        assert result.exit_code == 2
+        assert "Unknown tool 'nosuch'" in result.stdout and "pinme" in result.stdout
+        assert not (Path.cwd() / "tools.lock").exists()
 
 
 class TestLockCommand:

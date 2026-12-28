@@ -29,6 +29,23 @@ the section gets a number and a date, and a GitHub release publishes it to PyPI.
 
 ### Fixed
 
+- `qytrace init` could not install RustScan on macOS and on Linux x64: those
+  releases are a zip around a `tar.gz`, and only the outer layer was unpacked.
+- gowitness took screenshots, but their records were dropped, so they were missing from
+  the results and the report: gowitness 3 prints only URLs to stdout. The details now
+  come from its JSONL file.
+- On macOS and Linux a copied checkout ran the code of the original directory, and a
+  moved one did not start. The launcher now rebuilds the environment there, and
+  after an update that brings other dependencies.
+- A failed Chromium update deleted the working browser, and a damaged archive ended
+  `qytrace init` with a traceback.
+- nmap scanned nothing for an IPv6 target and still reported success. A bare IPv6
+  address such as `2001:db8::1` was cut to the host `2001`.
+- Scanning an IP added the name from its reverse DNS record as a second host.
+- The closing summary counted muted findings among the severities.
+- `qytrace init` with an unknown tool name ended with a traceback; now it is a usage error
+  (code 2), before anything is installed.
+- The integration tests looked for the tools in the wrong directory and always skipped.
 - Use private report, session and log files on POSIX systems. Restore the old
   report on write failure by replacing files only after a successful write.
   Refuse linked outputs, conceal API key entry and guard spreadsheet exports
