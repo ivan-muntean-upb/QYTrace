@@ -28,6 +28,10 @@ the section gets a number and a date, and a GitHub release publishes it to PyPI.
   words/lines, content type; gitleaks — line, author, date, fingerprint.
 - On macOS `qytrace init` installs nmap with `brew install nmap` when it is missing
   and Homebrew is there.
+- On Linux `qytrace init` installs a missing nmap with the distribution's package manager
+  (apt, dnf, yum, zypper, pacman or apk). `sudo` asks for the password before anything is
+  downloaded. Without permission the other tools are still installed and the command to
+  run is printed.
 - A local tool that Homebrew installed shows `Homebrew` as its source, not `local`, and
   its version, also in reports.
 

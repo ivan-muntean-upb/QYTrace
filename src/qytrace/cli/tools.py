@@ -55,11 +55,12 @@ def _ensure_tools() -> None:
             for name in manager.registry.names()
             if not manager.is_installed(name) and manager.fetchable(name)
         ]
+        missing, _ = _with_permission(manager, missing)
         if not missing:
             return
         console.print(f"[info]Preparing {len(missing)} tool(s) automatically...[/info]")
         for name in missing:
-            source = manager.spec(name).repo or "Homebrew"
+            source = manager.source(name)
             console.print(f"[info]fetching[/info] {name} ({source}) ...")
             try:
                 with motion.Activity(console, f"Fetching {name}", animate=settings.animations,
@@ -106,7 +107,8 @@ def init_cmd(
     portable Chromium (Chrome for Testing) is downloaded too, so the screenshot
     stage works without a system browser. Skip it with ``--no-chromium``.
 
-    On macOS nmap is installed too, with Homebrew, unless one is already there.
+    A missing nmap is installed too: with Homebrew on macOS, with the distribution's
+    package manager on Linux, where sudo may ask for your password.
 
     ``-v/--verbose`` traces each release resolution, download and extraction.
     """
@@ -119,15 +121,15 @@ def init_cmd(
 
     _require_known(tools or [], manager)
     requested = tools or manager.registry.names()
-    # A local tool (source: local) is the user's to install, unless Homebrew has a
-    # formula of it for this platform and PATH has no copy.
+    # A local tool (source: local) is the user's to install, unless a package manager
+    # here has it and PATH has no copy.
     for name in [n for n in requested if manager.spec(n).is_local and not manager.fetchable(n)]:
         if manager.is_installed(name):
             note = f"{name} is a local tool, found at {manager.binary_path(name)}"
         else:
             note = f"{name} is a local tool — install it with your package manager (apt/brew/winget)"
         console.print(f"[muted]{escape(note)}; skipping.[/muted]")
-    targets = [n for n in requested if manager.fetchable(n)]
+    targets, refused = _with_permission(manager, [n for n in requested if manager.fetchable(n)])
     lock_existed = manager.lock_path.exists()
     locked_tags = _locked_tags(manager)
     console.print(
@@ -145,7 +147,7 @@ def init_cmd(
             for name in targets:
                 spec = manager.spec(name)
                 wanted = "latest" if spec.is_local else locked_tags.get(name, "not locked yet")
-                progress.update(f"[info]checking[/info] {name} ({spec.repo or 'Homebrew'}, {wanted}) ...")
+                progress.update(f"[info]checking[/info] {name} ({manager.source(name)}, {wanted}) ...")
                 try:
                     result = manager.install(name, force=force)
                 except (QYTraceError, OSError) as exc:
@@ -172,10 +174,36 @@ def init_cmd(
         manager.close()
 
     _report_lock_additions(manager, existed=lock_existed)
+    for name, command in refused.items():
+        console.print(
+            f"[warn]{name} is not installed: it needs administrator rights.[/warn] Run `{escape(command)}`."
+        )
     if failed:
         console.print(f"[warn]{ok} ready, {failed} failed.[/warn]")
         raise typer.Exit(1)
     console.print(f"[ok]Done: {ok} tool(s) ready.[/ok]")
+    if refused and tools:  # asked for by name
+        raise typer.Exit(1)
+
+
+def _with_permission(manager: ToolManager, names: list[str]) -> tuple[list[str], dict[str, str]]:
+    """``names`` in install order, and the refused ones with the command that installs each.
+
+    A Linux package needs ``sudo``, which asks before any live view starts; its tool then
+    comes first, while the permission is fresh."""
+    first: list[str] = []
+    refused: dict[str, str] = {}
+    for name in names:
+        package = manager.system_package(name)
+        if package is None:
+            continue
+        if not package.authorized:
+            console.print(f"[info]{name} is installed with[/info] {escape(package.shown)}")
+            if not package.ask():
+                refused[name] = package.shown
+                continue
+        first.append(name)
+    return [*first, *(n for n in names if n not in first and n not in refused)], refused
 
 
 def _require_known(names: list[str], manager: ToolManager) -> None:

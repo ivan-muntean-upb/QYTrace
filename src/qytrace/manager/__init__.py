@@ -27,6 +27,7 @@ from qytrace.manager.chromium import ChromiumInstallResult
 from qytrace.manager.github_client import GitHubClient
 from qytrace.manager.homebrew import brew_formula, brew_install, brew_version, find_brew
 from qytrace.manager.installer import InstallResult, ToolInstaller
+from qytrace.manager.linux_packages import PackageInstall, find_package
 from qytrace.manager.lock import (
     LOCK_NAME,
     ChangeKind,
@@ -261,6 +262,11 @@ class ToolManager:
                 raise ToolNotFoundError(
                     f"{name} is not installed — run `qytrace init {name}` to install it with Homebrew"
                 )
+            package = self.system_package(name)
+            if package is not None:
+                raise ToolNotFoundError(
+                    f"{name} is not installed — run `qytrace init {name}`, which runs `{package.shown}`"
+                )
             raise ToolNotFoundError(
                 f"{name} is a local tool and is not on PATH — install it with your package manager (apt/brew/winget)"
             )
@@ -276,15 +282,37 @@ class ToolManager:
         brew = find_brew() if formula is not None else None
         return (brew, formula) if brew is not None and formula is not None else None
 
+    def system_package(self, name: str) -> PackageInstall | None:
+        """The Linux package manager that installs a ``source: local`` tool here. ``None`` on
+        another system, for a tool with its own ``path``, and for any other tool."""
+        spec = self.registry.get(name)
+        if spec is None or not spec.is_local or spec.path:
+            return None
+        return find_package(spec.binary or name, self.mapping)
+
+    def source(self, name: str) -> str:
+        """Where ``name`` comes from: its repository, the package manager that installs or
+        installed it, or ``local``."""
+        spec = self.spec(name)
+        if not spec.is_local:
+            return spec.repo
+        if self.fetchable(name):
+            package = self.system_package(name)
+            return "Homebrew" if package is None else package.program
+        return "Homebrew" if self.installed_version(name) else "local"
+
     def fetchable(self, name: str) -> bool:
-        """True when QYTrace installs ``name`` itself: a github tool, or a local one with
-        a Homebrew formula here and no copy on PATH (that copy would be the one used)."""
+        """True when QYTrace installs ``name`` itself: a github tool, or a local one that
+        Homebrew or the Linux distribution has, with no copy on PATH (that copy would be
+        the one used)."""
         spec = self.registry.get(name)
         if spec is None:
             return False
         if not spec.is_local:
             return True
-        return self._homebrew(name) is not None and find_in_path(spec.binary or name) is None
+        if self._homebrew(name) is None and self.system_package(name) is None:
+            return False
+        return find_in_path(spec.binary or name) is None
 
     def install_state(self, name: str) -> dict[str, str] | None:
         """Return the recorded install metadata (binary/version/os/arch) or ``None``."""
@@ -340,12 +368,13 @@ class ToolManager:
         and no network is touched — when the locked version is already installed
         from the locked archive (the install state records both). A pre-lock
         install has no recorded hash, so it is re-downloaded once and verified.
-        ``force`` re-downloads (and re-verifies) regardless. A local tool Homebrew
-        installs is not pinned, and never reinstalled.
+        ``force`` re-downloads (and re-verifies) regardless. A local tool that Homebrew
+        or the Linux distribution installs is not pinned, and never reinstalled.
         """
         spec = self.registry.require(name)
         if spec.is_local:
-            return self._install_with_homebrew(spec)
+            package = self.system_package(name)
+            return self._install_with_homebrew(spec) if package is None else self._install_package(spec, package)
         entry = self.locked(name)
         asset = entry.assets.get(self.mapping.label)
         if asset is None:
@@ -393,6 +422,14 @@ class ToolManager:
             raise QYTraceError(f"Homebrew has {formula}, but it is not on PATH — run `brew link {formula}`")
         version = self.installed_version(spec.name) or "—"
         return InstallResult(spec, self.binary_path(spec.name), version, up_to_date=up_to_date)
+
+    def _install_package(self, spec: ToolSpec, package: PackageInstall) -> InstallResult:
+        up_to_date = self.is_installed(spec.name)
+        if not up_to_date:
+            package.install()
+            if not self.is_installed(spec.name):
+                raise QYTraceError(f"`{package.shown}` succeeded, but {spec.name} is not on PATH")
+        return InstallResult(spec, self.binary_path(spec.name), "—", up_to_date=up_to_date)
 
     def install_all(self) -> list[InstallResult]:
         """Install every tool QYTrace can, in name order (:meth:`fetchable`); the other

@@ -118,10 +118,16 @@ on the ports naabu found.
 
 ### Local tools (`source: local`)
 
-`nmap` is a **local** tool: the framework does not download it but takes it
-from `PATH` (the user installs it: `apt install nmap` / `winget install
-Insecure.Nmap`). On macOS, when it is missing and [Homebrew](https://brew.sh) is
-there, `qytrace init` runs `brew install nmap`; the directories of Homebrew and
+`nmap` is a **local** tool: it is taken from `PATH`. When it is missing,
+`qytrace init` installs it with the system's own package manager:
+
+- macOS: `brew install nmap`, when [Homebrew](https://brew.sh) is there;
+- Linux: `apt-get`, `dnf`, `yum`, `zypper`, `pacman` or `apk`, whichever the
+  distribution has. This needs root, so `sudo` asks for your password first. With
+  no terminal to ask on, or when you refuse, the other tools are still installed and
+  the command to run yourself is printed.
+
+On macOS the directories of Homebrew and
 MacPorts (`/opt/homebrew/bin`, `/usr/local/bin`, `/opt/local/bin`) are searched
 after `PATH`, which lacks them under cron and in an app started from the Dock.
 In `registry.yaml` it is an entry with `source: local`:
@@ -133,7 +139,7 @@ nmap:
 ```
 
 This way any tool already installed (`masscan`, your own script) can be added
-to the registry without a GitHub release. Apart from nmap on macOS, `qytrace init`
+to the registry without a GitHub release. Apart from nmap, `qytrace init`
 skips such tools (the user installs them), and `qytrace status` shows them as `ready` if the binary is
 found in `PATH`, otherwise `not installed`; the source column says `local`, or
 `Homebrew` with the version for a copy that Homebrew installed. A

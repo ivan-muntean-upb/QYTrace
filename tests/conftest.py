@@ -53,6 +53,16 @@ def _offline_dns(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _no_system_packages(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Never ask the Linux distribution the tests run on to install a package.
+
+    As root it would, without a question. A test that wants one hands the manager a
+    fake :class:`~qytrace.manager.linux_packages.PackageInstall`.
+    """
+    monkeypatch.setattr("qytrace.manager.find_package", lambda _binary, _mapping: None)
+
+
+@pytest.fixture(autouse=True)
 def _no_homebrew(monkeypatch: pytest.MonkeyPatch) -> None:
     """Never see, or run, the Homebrew of the Mac the tests run on.
 
