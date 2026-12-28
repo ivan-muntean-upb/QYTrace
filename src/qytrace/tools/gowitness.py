@@ -16,6 +16,7 @@ wall of usage text.
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import tempfile
@@ -24,8 +25,11 @@ import weakref
 from pathlib import Path
 
 from qytrace.exceptions import ToolNotFoundError
+from qytrace.logging import get_logger
 from qytrace.pipeline.schemas import GowitnessResult
 from qytrace.plugin import BaseTool, ToolContext, ToolPlugin, ToolRecord, ToolSpec
+
+LOG = get_logger("tools.gowitness")
 
 #: Executable names gowitness / chromedp look for on PATH.
 _CHROME_NAMES = ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "chrome")
@@ -145,7 +149,13 @@ class GowitnessTool(BaseTool):
                     )
                 )
             for line in lines:
-                records.append(self.parse_line(line, len(records) + 1))
+                record = self.parse_line(line, len(records) + 1)
+                if isinstance(record, GowitnessResult) and not record.filename:
+                    # The page loaded, the capture failed: there is no image to list.
+                    reason = str(json.loads(line).get("failed_reason") or "no reason given")
+                    LOG.warning("gowitness: no screenshot of %s: %s", url, reason)
+                    continue
+                records.append(record)
         return records
 
     def _result_lines(self, url: str) -> list[str]:

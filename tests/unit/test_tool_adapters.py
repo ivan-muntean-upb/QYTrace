@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import gc
 import json
+import logging
 from pathlib import Path
 
 import pytest
@@ -223,6 +224,18 @@ class TestGowitnessAdapter:
         adapter = _adapter("gowitness")
         (rec,) = adapter.parse_output(self._run(adapter, "https://a.example", None))  # type: ignore[attr-defined]
         assert (rec.kind, rec.target) == ("screenshot", "https://a.example")
+
+    def test_a_failed_capture_is_reported_not_listed(self, caplog: pytest.LogCaptureFixture) -> None:
+        adapter = _adapter("gowitness")
+        url = "https://a.example"
+        line = {"url": url, "response_code": 200, "title": "A", "file_name": "", "failed": True, "failed_reason": "timed out"}
+        logger = logging.getLogger("qytrace.tools.gowitness")
+        logger.addHandler(caplog.handler)
+        try:
+            assert adapter.parse_output(self._run(adapter, url, json.dumps(line))) == []  # type: ignore[attr-defined]
+        finally:
+            logger.removeHandler(caplog.handler)
+        assert "no screenshot of https://a.example: timed out" in caplog.text
 
     def test_an_unreachable_page_is_no_record(self) -> None:
         adapter = _adapter("gowitness")
