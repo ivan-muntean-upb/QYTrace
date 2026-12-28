@@ -139,6 +139,14 @@ def fresh_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return home
 
 
+def _with_recipe(settings: Settings, root: Path, tool: str, **changes: object) -> Settings:
+    """``settings`` for a checkout in ``root`` whose registry has another recipe for ``tool``."""
+    registry = yaml.safe_load((_REPO_ROOT / "registry.yaml").read_text(encoding="utf-8"))
+    registry[tool].update(changes)
+    (root / "registry.yaml").write_text(yaml.safe_dump(registry), encoding="utf-8")
+    return settings.model_copy(update={"root_dir": root})
+
+
 def test_nuclei_reports_a_match(settings: Settings, port: int, tmp_path: Path, fresh_home: Path) -> None:
     """With one template of our own, given through the recipe's static flags."""
     template = tmp_path / "lab-title.yaml"
@@ -148,20 +156,22 @@ def test_nuclei_reports_a_match(settings: Settings, port: int, tmp_path: Path, f
         "    matchers: [{type: word, words: ['Lab Home']}]\n",
         encoding="utf-8",
     )
-    registry = yaml.safe_load((_REPO_ROOT / "registry.yaml").read_text(encoding="utf-8"))
-    registry["nuclei"]["interactive_input"] = {"-disable-update-check": "", "-templates": str(template)}
-    (tmp_path / "registry.yaml").write_text(yaml.safe_dump(registry), encoding="utf-8")
+    flags = {"-disable-update-check": "", "-templates": str(template)}
     records = _run(
-        "nuclei", settings.model_copy(update={"root_dir": tmp_path}),
+        "nuclei", _with_recipe(settings, tmp_path, "nuclei", interactive_input=flags),
         target=f"http://127.0.0.1:{port}", severity="medium", tags="lab",
     ).result.records
     assert [(r.kind, r.severity, r.name) for r in records] == [("vuln", "medium", "Lab page")]  # type: ignore[attr-defined]
 
 
 @pytest.mark.skipif(not _REQUIRED, reason="downloads the public template library")
-def test_the_first_nuclei_run_fetches_its_templates(settings: Settings, port: int, fresh_home: Path) -> None:
+def test_the_first_nuclei_run_fetches_its_templates(
+    settings: Settings, port: int, tmp_path: Path, fresh_home: Path
+) -> None:
+    """With the job's token: hosted runners share addresses, and GitHub limits anonymous requests by address."""
+    recipe = _with_recipe(settings, tmp_path, "nuclei", env=["GITHUB_TOKEN"])
     _run(
-        "nuclei", settings.model_copy(update={"stage_timeout": 400}),
+        "nuclei", recipe.model_copy(update={"stage_timeout": 400}),
         target=f"http://127.0.0.1:{port}", severity="critical", tags="springboot",
     )
 
