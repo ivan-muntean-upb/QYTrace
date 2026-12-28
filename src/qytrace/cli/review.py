@@ -72,6 +72,18 @@ def review_cmd(
             help="Exit 1 for mismatches, incomplete checks or zero matched entries.",
         ),
     ] = False,
+    access: Annotated[
+        Path | None,
+        typer.Option("--access", help="A second account's HAR, compared against --har for cross-account (IDOR) access."),
+    ] = None,
+    markers_a: Annotated[
+        Path | None,
+        typer.Option("--markers-a", help="JSON {\"markers\": [...]} of account A's OWN ids (e-mail, user id); values stay out of the report."),
+    ] = None,
+    markers_b: Annotated[
+        Path | None,
+        typer.Option("--markers-b", help="The same for account B (requires --access)."),
+    ] = None,
     compare: Annotated[Path | None, typer.Option(help="Previously saved review.json.")] = None,
     output: Annotated[
         Path | None, typer.Option("--save", help="Save JSON and HTML in a NEW directory.")
@@ -92,6 +104,9 @@ def review_cmd(
             har=har,
             events=events,
             openapi=openapi,
+            access=access,
+            markers_a=markers_a,
+            markers_b=markers_b,
             compare=compare,
             demo=demo,
         )

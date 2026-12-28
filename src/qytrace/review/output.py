@@ -160,6 +160,43 @@ def sections(report: dict[str, Any]) -> Iterator[Section]:
                 ("Reported permissions", _show(b.get("permissions"))),
             ],
         )
+    if access := report.get("access"):
+        a, b = access["accounts"]["a"], access["accounts"]["b"]
+        yield (
+            "Cross-account access (IDOR)",
+            [
+                ("Account A", f"{a['entries']} request(s), {a['endpoints']} endpoint(s)"),
+                ("Account B", f"{b['entries']} request(s), {b['endpoints']} endpoint(s)"),
+                ("Shared endpoints", str(access["shared_endpoints"])),
+                ("Same object, both got 2xx", str(access["shared_object_count"])),
+                ("Other account's data received", str(access["leaked_to_other_account"])
+                    if access["markers_supplied"] else "no markers supplied"),
+            ],
+        )
+        if access["shared_objects"]:
+            yield (
+                "Objects both accounts reached · verify each",
+                [
+                    (
+                        row["endpoint"],
+                        f"{row['objects']} shared object(s) — e.g. A entry {row['example_entry_a']}, "
+                        f"B entry {row['example_entry_b']}",
+                    )
+                    for row in access["shared_objects"]
+                ],
+            )
+        if access["marker_findings"]:
+            yield (
+                "Markers of the other account · first 50",
+                [
+                    (
+                        f"Entry {row['entry']} · {row['direction']}",
+                        f"{row['endpoint']} · HTTP {row['status']} · in the {row['where']} "
+                        f"({', '.join(row['markers'])})",
+                    )
+                    for row in access["marker_findings"]
+                ],
+            )
     if report.get("comparison"):
         yield "Compared with previous review", list(report["comparison"].items())
 
@@ -177,6 +214,10 @@ def summary(report: dict[str, Any]) -> list[Row]:
         items.extend([("Requests", str(t["requests"])), ("HTTP errors", str(t["http_errors"]))])
     if contract := report.get("contract"):
         items.append(("Contract mismatches", str(contract["mismatches"])))
+    if access := report.get("access"):
+        items.append(("Same object, both accounts", str(access["shared_object_count"])))
+        if access["markers_supplied"]:
+            items.append(("Data received from other account", str(access["leaked_to_other_account"])))
     return items
 
 

@@ -12,6 +12,11 @@ the section gets a number and a date, and a GitHub release publishes it to PyPI.
 
 ### Added
 
+- Compare two accounts' own recordings for cross-account (IDOR) access with
+  `qytrace review --har A.har --access B.har` (optionally `--markers-a` / `--markers-b`,
+  each account's own identifiers). It reports objects both accounts reached and, with
+  markers, where one account's session received the other's data — offline, and without
+  printing any id, marker or body.
 - Review local certificates and saved browser sessions with `qytrace review`.
   Includes a synthetic demo, comparison with an earlier review and private
   HTML and JSON exports.
