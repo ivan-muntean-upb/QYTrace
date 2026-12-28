@@ -92,7 +92,7 @@ asked in one form: `» Target (domain, URL or host):`.
 | `alterx` | Guessing subdomains from known ones, for `dnsx` to check | Hostname or a list of hosts |
 | `dnstwist` | Registered look-alikes of your domain (phishing) | Domain |
 | `dnsx` | Checking which hostnames exist in DNS | Hostname or a list of hosts |
-| `ffuf` | Fuzzing directories, files and parameters | URL with `FUZZ` or a plain URL |
+| `ffuf` | Fuzzing directories, files and parameters | A plain URL (the words are tried after it) or a URL with `FUZZ` where the words should go, such as `https://example.com/api/FUZZ/items` |
 | `gitleaks` | Finding secrets and keys | Local repository directory |
 | `gowitness` | Web page screenshots | URL or a list of web targets |
 | `httpx` | HTTP probing and technology detection | Domain, URL or a list of hosts |
@@ -683,8 +683,13 @@ without flags the behavior is unchanged):
 - `--exclude "<glob>"` (repeatable) → a found host whose hostname matches the
   glob (fnmatch, as in triage) is **not** scanned further: the record of the
   finding stays, but later stages do not touch it. A
-  `scope: N host(s) excluded` line is printed. An explicitly given seed is
-  never excluded.
+  `scope: N host(s) excluded` line is printed. The first stage always gets the
+  `--target` you typed; a later stage that takes it through `input_from` skips it when
+  the glob matches.
+
+nuclei drops a site after 30 errors and still ends normally. When that left part of the
+scan undone, a warning says how much was done; a lower `--rate-limit` often helps. A scan
+that got no answer at all is a failed stage.
 
 `--severity/--tags/--rate-limit` exist for both `pipeline` and `run`;
 `--exclude` only for `pipeline` (`run` has one explicit target). Any flag
@@ -842,7 +847,11 @@ nodes:
 
 `input_from` can also list several earlier stages, `input_from: [subdomains, resolved]`:
 the stage gets the targets of all of them, each once, and is skipped only when all of
-them failed.
+them failed. `target` in that list is the run's own `--target`:
+`input_from: [target, subdomains]` scans the domain itself together with its subdomains.
+Without it a later stage sees only what the earlier ones found, and subfinder seldom lists
+the domain it was asked about. No stage may be called `target`. A target that `--exclude`
+covers is left out here too.
 
 `pipelines/deep-recon.yaml` is the second example. It guesses subdomains (alterx, checked
 by dnsx), crawls every live site (katana), asks web archives for its old addresses

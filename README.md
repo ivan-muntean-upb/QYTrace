@@ -4,29 +4,33 @@
 [![macOS, Linux, Windows](https://img.shields.io/badge/macOS%20%7C%20Linux%20%7C%20Windows-17324D)](#quick-start)
 [![License MIT](https://img.shields.io/badge/License-MIT-168765)](LICENSE)
 
-QYTrace is a terminal workspace for reviewing TLS certificates, browser recordings and API responses. It also tracks optional security utilities and compares saved results across runs.
+QYTrace is a terminal workspace for checking the security of your own sites, servers and code. It installs fifteen well-known security tools, runs them one by one or as a chain, and puts everything they found into one report.
 
-When an API test fails, give QYTrace a browser recording and the OpenAPI contract for that build. The report points to the exact recorded response that differed from the contract, without sending the request again.
+- **Run one tool.** Fifteen tools, one way to start them and one format for the results.
+- **Run a pipeline.** Three ready chains, where each stage works on what the previous one found. You can write your own in YAML.
+- **Get checks no single tool makes.** Expiring certificates, mail spoofing, subdomain takeover, forgotten pages, how urgent a CVE is, and what changed since the last scan.
+- **Review without a network.** Certificates, browser recordings, API contracts, and whether one user's account can read another's data (IDOR).
 
-- **Local review** checks certificate identity and trust, summarizes HTTP traffic, compares recorded responses with OpenAPI 3.0 or 3.1, and compares two accounts' own recordings to spot cross-account (IDOR) access.
-- **Dependencies** shows which programs and Python packages are available, where QYTrace looked and what failed last time.
-- **Reports** include HTML for reading, JSON for automation and comparisons with an earlier result.
-- **Optional integrations** include fifteen tool adapters, YAML pipelines, plugins, scheduling and finding triage.
+> [!IMPORTANT]
+> Scan only systems you own or have written permission to test. The tools send real requests.
 
-[Quick start](#quick-start) · [Menu](#menu) · [Usage](#usage) · [Dependencies](#dependencies) · [Settings](#settings) · [Troubleshooting](#troubleshooting) · [Development](#development)
+[Quick start](#quick-start) · [Menu](#menu) · [Tools](#tools) · [Pipelines](#pipelines) · [Results](#results) · [Local review](#local-review) · [Dependencies](#dependencies) · [Settings](#settings) · [Troubleshooting](#troubleshooting) · [Development](#development)
 
 ## Quick start
 
 Open a terminal in the directory containing `pyproject.toml` and `registry.yaml`. On macOS you can also double-click **QYTrace.command** in Finder.
 
-| Platform | Open the menu | Check the environment |
+| Step | macOS or Linux | Windows PowerShell |
 | --- | --- | --- |
-| macOS or Linux | `./qytrace` | `./qytrace status` |
-| Windows PowerShell | `.\qytrace.bat` | `.\qytrace.bat status` |
+| 1. Install the tools | `./qytrace init` | `.\qytrace.bat init` |
+| 2. Check that they are ready | `./qytrace status` | `.\qytrace.bat status` |
+| 3. Open the menu | `./qytrace` | `.\qytrace.bat` |
 
 The launcher prepares a project-local Python environment with [uv](https://docs.astral.sh/uv/). The first launch may download uv, Python and project dependencies. QYTrace supports Python 3.10 and later. The checkout selects Python 3.14 by default.
 
-**Seeing `1/15 ready` is normal on a fresh checkout.** dnstwist is a Python program and arrives with QYTrace. The counter covers optional external utilities. The built-in review works with none installed. Opening the menu checks local availability and leaves the external programs alone.
+`init` downloads the exact releases pinned in `tools.lock`, checks their SHA-256 and unpacks them into `tools_bin/`. It also gets a missing Nmap for your system (see [Sources](#sources-and-package-formats)) and a portable Chromium for screenshots; skip the browser with `--no-chromium`. To install only some tools, name them: `./qytrace init httpx nuclei`.
+
+**Seeing `1/15 ready` before `init` is normal.** dnstwist is a Python program and arrives with QYTrace. Local review works without any of the tools.
 
 ### Where to type
 
@@ -38,7 +42,9 @@ The examples below use the macOS and Linux launcher. On Windows, substitute `.\q
 
 | Main menu key | Action |
 | --- | --- |
-| `w` | Review a local certificate, a HAR recording or both. Add an OpenAPI file to check responses in the HAR. |
+| `1`–`15` or a name | Run one tool. It asks for the target. |
+| `r` | Run a pipeline. |
+| `w` | Review a local certificate, a HAR recording or both. Add an OpenAPI file to check responses in the HAR, or a second account's HAR to compare access. |
 | `d` | Check dependencies, view the last recorded error or identify a local package format. |
 | `?` | Show the application's command and key reference. |
 | `p` / `l` / `f` / `a` | Toggle structured parsing, cycle the log level, toggle file logging or toggle animations for this session. |
@@ -46,9 +52,114 @@ The examples below use the macOS and Linux launcher. On Windows, substitute `.\q
 
 For **w**, enter local paths without surrounding quotes. Leave an optional field blank to skip it. Leave both the certificate and HAR fields empty to return.
 
-The numbered rows belong to the current tool registry. The pipeline menu groups multi-stage workflows. External tools and integrations can access the network. Use them only with systems and data you have permission to assess.
+**Tab** lists the choices or completes a name.
 
-## Usage
+## Tools
+
+`./qytrace run <tool> --target <target>` runs one tool. In the menu, type its number or name.
+
+| Tool | What it finds | Example target |
+| --- | --- | --- |
+| **Names and domains** | | |
+| subfinder | Subdomains, from public sources | `example.com` |
+| alterx *(new)* | Likely subdomain names, guessed from the ones you know | `api.example.com` |
+| dnsx *(new)* | Which hostnames exist in DNS, and their addresses | `api.example.com` |
+| dnstwist *(new)* | Registered look-alikes of your domain (phishing), and whether they accept mail | `example.com` |
+| **Ports and services** | | |
+| naabu | Open ports | `example.com` |
+| RustScan | Open ports, faster | `192.0.2.10` |
+| Nmap | Which service and version is behind a port | `example.com:443` |
+| **Websites** | | |
+| httpx | Which sites answer: status, title, technologies | `https://example.com` |
+| katana *(new)* | Every address a site links to in pages, forms and scripts | `https://example.com` |
+| urlfinder *(new)* | Old addresses of a site, from web archives | `example.com` |
+| ffuf | Hidden files and folders, by trying a word list | `https://example.com` or `https://example.com/api/FUZZ/items` |
+| gowitness | Screenshots | `https://example.com` |
+| Nuclei | Known vulnerabilities and bad settings | `https://example.com` |
+| **Leaked keys** | | |
+| Gitleaks | Keys and passwords in the files of a local folder | `../my-project` |
+| TruffleHog *(new)* | Keys in public GitHub repositories, with their history, or in a local folder | `https://github.com/owner/repo` |
+
+```sh
+./qytrace run httpx --target https://example.com
+./qytrace run ffuf --target 'https://example.com/api/FUZZ/items'   # the words go where FUZZ is
+./qytrace run nuclei --list hosts.txt --severity critical,high     # many targets from a file
+```
+
+Results appear on screen, and QYTrace asks whether to keep a report. `--save` or `--no-save` answers in advance. Secrets are masked. TruffleHog does not try the keys it finds, because trying a key sends it to the service it belongs to. Nuclei downloads its templates on the first run.
+
+## Pipelines
+
+`./qytrace pipeline <name> --target <target>`, or `r` in the menu. A live view shows every stage while it works. The result is saved in `reports/`.
+
+| Pipeline | What it does | Use it for |
+| --- | --- | --- |
+| `recon-to-vuln` | Subdomains → live sites → vulnerabilities and screenshots. `--ffuf` adds a search for hidden files. | A first look at a domain or a site |
+| `ports-to-vuln` | Open ports → services and versions → sites on those ports → vulnerabilities | A server |
+| `deep-recon` *(new)* | Subdomains, found and guessed → live sites → a crawl and old addresses from web archives → vulnerabilities | A thorough look. It sends many requests |
+
+```sh
+./qytrace pipeline recon-to-vuln --target example.com --plan      # only show the stages
+./qytrace pipeline recon-to-vuln --target example.com --ffuf
+./qytrace pipeline ports-to-vuln --target 192.0.2.10
+./qytrace pipeline deep-recon --target example.com --rate-limit 50
+```
+
+The target itself is always scanned, also when no subdomain was found. `--exclude '*.dev.example.com'` keeps matching hosts out of the later stages. `--rate-limit` slows it down.
+
+### Checks after the scan
+
+A pipeline adds findings that no single tool reports. They read what the stages already collected or ask public services, and do not scan the target again.
+
+| Check | What it tells you |
+| --- | --- |
+| Certificates | Expired, about to expire, self-signed, issued for another name, or an old TLS version |
+| Forgotten addresses *(new)* | Old pages, backups and API versions that still answer although no page links to them (`deep-recon` only) |
+| Other hosts | Names your pages and certificates give away that no stage found. They are listed, not scanned |
+| Mail | Whether someone can send mail in your domain's name (SPF and DMARC) |
+| Subdomain takeover | A subdomain that points to a service nobody has claimed |
+| CVE urgency | Whether a CVE is used in real attacks and has a public exploit |
+| VirusTotal | The reputation of what was found, with your own free API key |
+
+`--no-mail`, `--no-takeover`, `--no-intel` and `--no-vt` turn the last four off. The [guide](docs/guide.md#checks-after-the-scan) says what each one sends and where.
+
+### Your own pipeline
+
+Put a file in `pipelines/` and run it by its name. This one is `pipelines/web.yaml`:
+
+```yaml
+description: Live sites, then serious findings only
+nodes:
+  - tool: subfinder
+    stage: subdomains
+  - tool: httpx
+    stage: live
+    input_from: [target, subdomains]   # several stages; `target` is the --target itself
+  - tool: nuclei
+    stage: vulns
+    severity: critical,high
+```
+
+## Results
+
+Every saved run is a folder in `reports/` with `report.html` to read, `report.json` for scripts and the raw output of each stage. When the same target was scanned before, the pipeline also prints what is new and what is gone.
+
+```sh
+./qytrace diff before after                                # two saved runs, by folder name
+./qytrace export after --csv -o ../private/records.csv     # every record
+./qytrace export after --sarif -o ../private/findings.sarif # findings, for GitHub and other tools
+./qytrace mute http-missing-security-headers -t example.com -r accepted_risk
+./qytrace schedule recon-to-vuln --target example.com --every daily --at 08:40
+./qytrace vt example.com                                   # reputation on VirusTotal
+```
+
+`mute` marks a finding as accepted: it stays in the report as muted, but no longer counts or raises an alert. `mutes` lists those rules and `unmute` removes one. `schedule` prints an entry for cron or the Windows Task Scheduler, and `--install` adds it. The scheduled scan ends with exit code `3` when it finds something new.
+
+Local review has its own format, `review.json`, compared with `review --compare`.
+
+## Local review
+
+`review` reads files you give it and sends nothing. In the menu it is `w`.
 
 ### Review a recorded session
 
@@ -90,7 +201,7 @@ The certificate check reads a file. It does not connect to the host, test the li
 
 ### Compare two accounts (IDOR)
 
-Register two ordinary accounts on a site you are allowed to test, record each one's session as a separate HAR, and compare them. QYTrace reports objects that answered **both** accounts. If you list strings that only one account should see, it also reports where the other account received them. It sends no request.
+*New.* Register two ordinary accounts on a site you are allowed to test, record each one's session as a separate HAR, and compare them. QYTrace reports objects that answered **both** accounts. If you list strings that only one account should see, it also reports where the other account received them. It sends no request.
 
 ```sh
 ./qytrace review --har ../private/alice.har --access ../private/bob.har \
@@ -126,25 +237,6 @@ result = review(demo=True)
 print(result["contract"]["mismatches"])  # 1
 ```
 
-### Compare and export saved runs
-
-QYTrace has two report formats. Use the filename to choose the right command.
-
-| File | How to use it |
-| --- | --- |
-| `review.json` | Compare a new local review with `review --compare`. The companion page is `review.html`. |
-| `report.json` | Compare two saved tool runs with `diff` or convert one with `export`. The companion page is `report.html`. |
-
-For existing saved runs called `before` and `after`, the following commands read the saved records without repeating the run.
-
-```sh
-./qytrace diff before after
-./qytrace export after --csv -o ../private/records.csv
-./qytrace export after --sarif -o ../private/findings.sarif
-```
-
-CSV includes all records. SARIF includes findings. Use `./qytrace mutes` to list saved triage rules or `./qytrace plugins` to see available extensions. The [report guide](docs/guide.md#results-and-reports) covers saved sessions, filtering and triage.
-
 ## Dependencies
 
 Open **d** in the main menu, or request a snapshot from your terminal.
@@ -155,7 +247,7 @@ Open **d** in the main menu, or request a snapshot from your terminal.
 ./qytrace deps --json
 ```
 
-The panel separates external utilities, system programs and Python packages. It checks files and installed package metadata without running the programs. A ready status confirms local availability. The JSON report omits installation paths.
+The panel separates external utilities, system programs and Python packages. It checks files and installed package metadata without running the programs. A ready status confirms local availability, not that a program will start. The external httpx program and the Python package of the same name have separate entries. The JSON report omits installation paths.
 
 | Inside Dependencies | Action |
 | --- | --- |
@@ -166,32 +258,6 @@ The panel separates external utilities, system programs and Python packages. It 
 | `a` | List formats this Python runtime can extract or identify. |
 | `i` | Inspect the header and trailer of a local package without extracting it. |
 | Enter | Return to the previous screen. |
-
-### What the fifteen tools contribute
-
-Each row below describes the data you may see in an existing report. The readiness counter checks for a usable file. It cannot guarantee that an external program will start or that its output is complete.
-
-| Tool | Data in a saved run |
-| --- | --- |
-| alterx | Guessed subdomains, used by the next stage and left out of the report |
-| dnstwist | Registered look-alikes of a domain, and whether they accept mail |
-| dnsx | Hostnames that exist in DNS and their addresses |
-| ffuf | HTTP matches with response status and size |
-| Gitleaks | Potential secrets in local files, with file and line references |
-| gowitness | Screenshots and page metadata |
-| httpx | HTTP status, page title and technology information when available |
-| katana | Addresses a site links to in its pages, forms and scripts |
-| naabu | Host and port observations |
-| Nmap | Service names and version information when available |
-| Nuclei | Template findings and severity labels that need human review |
-| RustScan | Host and port observations |
-| subfinder | Hostnames associated with a domain |
-| TruffleHog | Potential keys in public GitHub repositories or a local folder. Keys are not tried out |
-| urlfinder | Old addresses from web archives, used by the next stage |
-
-`./qytrace pipeline deep-recon --target example.org` chains most of them. It guesses and checks subdomains, crawls the live sites and reports old addresses that still answer although no page links to them. It sends many requests, so run it only on systems you own or have permission to test.
-
-The external httpx program and the Python package of the same name have separate entries. A working Python import says nothing about the external program.
 
 ### Sources and package formats
 
@@ -235,6 +301,8 @@ The [configuration reference](docs/guide.md#configuration) covers workspace path
 | Different counts in two copies | Each checkout has its own environment and tools folder. Check the folder at the top of **Dependencies**. A copied or moved checkout rebuilds its environment on the next start. |
 | `missing`, `blocked` or `review` | Read the row details. The program may be absent, the file may be unusable or the installation record may disagree with the current workspace. |
 | An older failure has no recorded step | Earlier versions grouped several errors together. The history cannot recover the exact stage. |
+| `nuclei did only 74% of its checks` | The site stopped answering, often because it limits fast scanners. Findings may be missing: run it again with a lower `--rate-limit`. |
+| Nuclei takes several minutes | It has about 15,000 templates. `--severity critical,high` or `--tags cve,exposure` runs only some of them. |
 | The output directory already exists | Pick a new name for `--save`. Existing reports are preserved. |
 
 The detail view separates the current state from the last recorded failure. A successful installation clears that entry. Refreshing the panel only rechecks local state.

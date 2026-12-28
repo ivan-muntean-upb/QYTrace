@@ -16,7 +16,7 @@ the section gets a number and a date, and a GitHub release publishes it to PyPI.
   `qytrace review --har A.har --access B.har`. It reports objects that answered both
   accounts and, given each account's own strings with `--markers-a` / `--markers-b`,
   where one account received the other's data. It works offline and keeps ids, markers
-  and bodies out of the report.
+  and bodies out of the report. The menu (`w`) asks for the second recording too.
 - Review local certificates and saved browser sessions with `qytrace review`.
   Includes a synthetic demo, comparison with an earlier review and private
   HTML and JSON exports.
@@ -52,6 +52,26 @@ the section gets a number and a date, and a GitHub release publishes it to PyPI.
 
 ### Fixed
 
+- `recon-to-vuln` and `deep-recon` did not scan the target itself, only its subdomains.
+  When subfinder found none, which is usual for a small site or an IP address, the run
+  ended as a success with nothing scanned. The target is now always scanned with them,
+  and a YAML pipeline can ask for the same with `input_from: [target, ...]`. An excluded
+  target stays out, and the run says so.
+- `run ffuf` with `FUZZ` in the target added a second `/FUZZ` and found nothing.
+- When a site stopped answering, nuclei skipped the rest of its checks and the scan was a
+  plain success. Now a warning says how much was done, and a scan that got no answer at
+  all is a failed stage.
+- `run dnstwist` on a domain that does not exist looked like a clean result with 0
+  look-alikes. It is a failure now, like the other lookups that got no answer.
+- A tool whose output could not be read ended the stage with a traceback instead of one line.
+- Error lines quoted from a tool keep no colour codes, and the name in square brackets no
+  longer disappears from the live view.
+- The ten missing headers that one nuclei template reports looked like the same finding ten
+  times. The name now says which check matched, on screen, in the reports, in `diff` and in exports.
+- A port that naabu reports for two addresses of a host is shown once.
+- `qytrace schedule` broke the crontab line into several, so a copied one did not work.
+- subfinder, naabu and httpx asked their maker for a newer version on every run, although
+  the version is pinned. They no longer do.
 - RustScan did not install on macOS or x64 Linux ("Expected program not found after
   extraction"). Its release zip holds a `tar.gz` with the binary and only the outer
   layer was unpacked. When a package has no program but exactly one inner archive, that
