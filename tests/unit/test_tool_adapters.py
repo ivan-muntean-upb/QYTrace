@@ -252,6 +252,35 @@ class TestGowitnessAdapter:
         assert not folder.exists()
 
 
+class TestNmapSaysWhyAServiceIsMissing:
+    @staticmethod
+    def _warnings(caplog: pytest.LogCaptureFixture, document: str) -> str:
+        logger = logging.getLogger("qytrace.tools.nmap")
+        logger.addHandler(caplog.handler)
+        try:
+            assert _adapter("nmap").parse_output(document) == []  # type: ignore[attr-defined]
+        finally:
+            logger.removeHandler(caplog.handler)
+        return caplog.text
+
+    @pytest.mark.parametrize(("asked", "told"), [("1", True), ("1000", False)], ids=["one port", "whole host"])
+    def test_a_port_nmap_does_not_see_open(self, caplog: pytest.LogCaptureFixture, asked: str, told: bool) -> None:
+        document = (
+            f'<nmaprun><scaninfo type="connect" protocol="tcp" numservices="{asked}" services="22"/>'
+            '<host><address addr="192.0.2.1" addrtype="ipv4"/><ports><port protocol="tcp" portid="22">'
+            '<state state="filtered" reason="no-response"/><service name="ssh" method="table"/>'
+            "</port></ports></host></nmaprun>"
+        )
+        message = "no service for port 22 of 192.0.2.1, nmap sees it as filtered (no-response)"
+        assert (message in self._warnings(caplog, document)) is told
+
+    def test_no_host_at_all(self, caplog: pytest.LogCaptureFixture) -> None:
+        assert "no host was scanned" in self._warnings(caplog, "<nmaprun><runstats/></nmaprun>")
+
+    def test_a_report_cut_short(self, caplog: pytest.LogCaptureFixture) -> None:
+        assert "cannot be read" in self._warnings(caplog, "<nmaprun><host>")
+
+
 class TestNmapAdapter:
     """nmap does service/version detection on a discovered open port (buffered XML)."""
 

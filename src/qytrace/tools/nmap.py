@@ -17,9 +17,12 @@ from xml.etree.ElementTree import Element, ParseError
 from defusedxml.common import DefusedXmlException
 from defusedxml.ElementTree import fromstring
 
+from qytrace.logging import get_logger
 from qytrace.pipeline.schemas import NmapResult
 from qytrace.plugin import BaseTool, ToolContext, ToolPlugin, ToolRecord
 from qytrace.tools.targets import hostname_of
+
+LOG = get_logger("tools.nmap")
 
 
 class NmapTool(BaseTool):
@@ -76,8 +79,15 @@ class NmapTool(BaseTool):
             # defusedxml: nmap's service/version fields echo target-controlled
             # banners, so block XXE / entity-expansion while allowing the DOCTYPE.
             root = fromstring(text)
-        except (ParseError, DefusedXmlException):
+        except (ParseError, DefusedXmlException) as exc:
+            LOG.warning("nmap: its report cannot be read, so the result is empty: %s", exc)
             return []
+        if root.find("host") is None:  # an unknown name, say: nmap still exits 0
+            LOG.warning("nmap: no host was scanned")
+        # Asked about one port, which a scanner has just found open: silence would hide
+        # that nmap could not reach it. A whole-host scan lists other ports in passing.
+        scan = root.find("scaninfo")
+        one_port = scan is not None and scan.get("numservices") == "1"
         records: list[ToolRecord] = []
         index = 0
         for host_el in root.findall("host"):
@@ -89,9 +99,14 @@ class NmapTool(BaseTool):
                 state_el = port_el.find("state")
                 # nmap names a closed port's service too, from its table of port numbers.
                 closed = state_el is not None and not state_el.get("state", "").startswith("open")
+                portid = port_el.get("portid", "")
+                if closed and one_port and state_el is not None:
+                    LOG.warning(
+                        "nmap: no service for port %s of %s, nmap sees it as %s (%s)",
+                        portid, host, state_el.get("state"), state_el.get("reason", "no reason given"),
+                    )
                 if service_el is None or closed:
                     continue
-                portid = port_el.get("portid", "")
                 service = service_el.get("name", "")
                 product = service_el.get("product", "")
                 version = service_el.get("version", "")

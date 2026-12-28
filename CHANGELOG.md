@@ -53,6 +53,8 @@ the section gets a number and a date, and a GitHub release publishes it to PyPI.
 - ffuf reports success even when its requests fail, and the scan showed that as "nothing
   found". Now a target that answered nothing is a failed stage, and lost requests are a
   warning with their number.
+- When nmap did not see a port as open, scanned no host (an unknown name) or left an
+  unreadable report, the service was silently missing. The reason is now a warning.
 - When nuclei had no templates, because their download on the first run failed, the scan said
   only `nuclei exited with code 1`. It now says why and what to do.
 - nmap scanned nothing for an IPv6 target and still reported success. A bare IPv6
