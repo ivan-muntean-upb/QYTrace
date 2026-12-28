@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import sys
 import tempfile
 from collections.abc import Awaitable, Callable
@@ -172,6 +173,26 @@ def _explain(tool: str, exc: ExecutionError) -> str:
         if name == tool and words in stderr:
             return f"{exc}: {advice}"
     return str(exc)
+
+
+#: ffuf's progress on stderr, redrawn in place: the last one has the final numbers.
+_FFUF_PROGRESS = re.compile(r"Progress: \[\d+/(\d+)\][^\r\n]*?Errors: (\d+)")
+
+
+def _check_answers(tool: str, target: str, progress: str) -> None:
+    """Report requests that got no answer: ffuf exits 0 even when none did, which
+    would read as "nothing found". Raises :class:`ExecutionError` in that case."""
+    counts = _FFUF_PROGRESS.findall(progress) if tool == "ffuf" else []
+    if not counts:
+        return
+    total, errors = map(int, counts[-1])
+    if errors and errors >= total:
+        raise ExecutionError(f"{tool} got no answer from {target} ({total} requests failed)")
+    if errors:
+        LOG.warning(
+            "%s: %d of %d requests to %s failed, so results may be missing (a rate limit can help)",
+            tool, errors, total, target,
+        )
 
 
 class PipelineEngine:
@@ -562,14 +583,23 @@ class PipelineEngine:
                         target=target, extra_input=ctx.extra_input, output_dir=output_dir, controls=ctx.controls
                     )
                 )
+                progress = ""
+
+                async def on_stderr(line: str) -> None:
+                    nonlocal progress
+                    if "Progress:" in line:
+                        progress = line
+                    if self._on_stderr is not None:
+                        await self._on_stderr(line)
+
                 try:
-                    return await run_stage(
+                    records = await run_stage(
                         cmd,
                         tool=node.tool,
                         stage=node.stage_id,
                         context=self.context,
                         on_record=self._on_record,
-                        on_stderr=self._on_stderr,
+                        on_stderr=on_stderr,
                         on_stdout_raw=self._on_stdout_raw,
                         parse_line=adapter.parse_line,
                         parse_buffer=adapter.parse_output if adapter.buffered else None,
@@ -577,6 +607,8 @@ class PipelineEngine:
                         timeout=self.settings.stage_timeout,
                         env=env,
                     )
+                    _check_answers(node.tool, target, progress)
+                    return records
                 except ExecutionError as exc:
                     # One unreachable host must not throw away every other
                     # host's results: record it and let the siblings finish.

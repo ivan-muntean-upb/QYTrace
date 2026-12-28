@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import sys
 import tempfile
 from collections.abc import Iterator
@@ -515,6 +516,45 @@ class TestEngine:
             assert not result.ok
             assert (result.error or "").startswith("nuclei exited with code 1")
             assert ("downloads them from GitHub" in (result.error or "")) is expected
+
+    @pytest.mark.parametrize(
+        ("errors", "error", "warning"),
+        [(0, "", ""), (203, "", "203 of 264 requests to http://a failed"), (264, "got no answer from http://a", "")],
+        ids=["all answered", "some lost", "none answered"],
+    )
+    async def test_ffuf_requests_without_an_answer_are_not_a_clean_result(
+        self, tmp_path: Path, monkeypatch, caplog: pytest.LogCaptureFixture, errors: int, error: str, warning: str
+    ) -> None:
+        """ffuf exits 0 whatever happened to its requests; only its progress line tells."""
+        registry_path = tmp_path / "registry.yaml"
+        registry_path.write_text("ffuf:\n  repo: ffuf/ffuf\n  asset_patterns: []\n", encoding="utf-8")
+        engine = _make_engine(tmp_path, registry_path)
+        adapter = _PerTargetTool(engine.tool_manager.spec("ffuf"), tmp_path / "ffuf")
+        shown: list[str] = []
+
+        async def show(line: str) -> None:
+            shown.append(line)
+
+        async def run(command, *, on_stderr, **kwargs):
+            await on_stderr(
+                "\r:: Progress: [40/264] :: Job [1/1] :: 0 req/sec :: Errors: 0 ::"
+                f"\r:: Progress: [264/264] :: Job [1/1] :: 0 req/sec :: Errors: {errors} ::"
+            )
+            return []
+
+        engine.set_stderr_callback(show)
+        monkeypatch.setattr("qytrace.pipeline.engine.run_stage", run)
+        monkeypatch.setattr(engine, "build_tool", lambda name: adapter)
+        logger = logging.getLogger("qytrace.engine")
+        logger.addHandler(caplog.handler)
+        try:
+            result, _ = await engine._attempt(Node("ffuf", "fuzz"), ToolContext(target="http://a"), parse=True)
+        finally:
+            logger.removeHandler(caplog.handler)
+
+        assert result.ok is not bool(error) and error in (result.error or "")
+        assert (warning in caplog.text) if warning else ("requests to" not in caplog.text)
+        assert len(shown) == 1, "the tool's own output still reaches the screen"
 
     async def test_fan_out_fails_the_stage_only_when_every_target_fails(self, tmp_path: Path, monkeypatch) -> None:
         registry_path = tmp_path / "registry.yaml"

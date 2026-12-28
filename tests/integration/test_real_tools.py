@@ -61,12 +61,17 @@ class _Site(BaseHTTPRequestHandler):
         pass
 
 
+class _Server(ThreadingHTTPServer):
+    # ffuf opens 40 connections at once; with Python's queue of 5 macOS refuses most of them.
+    request_queue_size = 128
+
+
 @pytest.fixture(scope="module")
 def port() -> Iterator[int]:
     """The port of a web site on 127.0.0.1 — one of the 100 naabu scans by default."""
     for number in (8080, 8000, 8888, 8443, 8081, 5000):
         try:
-            server = ThreadingHTTPServer(("127.0.0.1", number), _Site)
+            server = _Server(("127.0.0.1", number), _Site)
             break
         except OSError:
             continue
