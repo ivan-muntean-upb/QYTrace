@@ -220,7 +220,8 @@ dnstwist:
 nmap:
   # A local tool, taken from PATH. When it is missing `qytrace init` installs it
   # with Homebrew on macOS (src/qytrace/manager/homebrew.py) and the distribution's
-  # package manager on Linux (linux_packages.py). The `services` stage of ports-to-vuln runs `nmap -sV` on the
+  # package manager on Linux (linux_packages.py), and unpacks it from nmap.org's
+  # installer on Windows (nmap_windows.py). The `services` stage of ports-to-vuln runs `nmap -sV` on the
   # ports naabu found, for service/version detection.
   source: local
   binary: nmap

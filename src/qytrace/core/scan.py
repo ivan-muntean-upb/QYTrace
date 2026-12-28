@@ -19,7 +19,7 @@ from qytrace.config import Settings
 from qytrace.core.events import Note, RunObserver, StepEvent
 from qytrace.core.sessions import Session
 from qytrace.core.workspace import tool_state
-from qytrace.manager import ToolManager, find_in_path
+from qytrace.manager import ToolManager
 from qytrace.pipeline.engine import (
     Node,
     PipelineEngine,
@@ -135,7 +135,7 @@ def _preflight(
         if requirement is not None:
             blocking.append(Blocker(node.stage, node.tool, requirement))
         for dep in manager.spec(node.tool).check_deps:
-            if find_in_path(dep) is None:
+            if manager.dependency(dep) is None:
                 warnings.append(
                     f"{node.tool} works best with `{dep}`, which is not on PATH — {dependency_hint(dep)}"
                 )

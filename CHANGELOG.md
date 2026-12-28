@@ -26,12 +26,22 @@ the section gets a number and a date, and a GitHub release publishes it to PyPI.
   redirect location, content type; nuclei — extracted results, matcher name, protocol,
   IP, the curl command; nmap — CPE, extra info, OS type, TLS tunnel, IP; ffuf — the word,
   words/lines, content type; gitleaks — line, author, date, fingerprint.
+- Six more tools: katana (crawls a site), urlfinder (old addresses from web archives), alterx
+  and dnsx (guess subdomains and check which exist), trufflehog (keys in public GitHub
+  repositories or a folder; it does not try them) and dnstwist (registered look-alikes of
+  a domain).
+- The pipeline `deep-recon` chains them and reports forgotten addresses: old ones that still
+  answer although no page links to them (`tool: forgotten`).
+- `input_from` in a YAML pipeline can list several stages.
 - On macOS `qytrace init` installs nmap with `brew install nmap` when it is missing
   and Homebrew is there.
 - On Linux `qytrace init` installs a missing nmap with the distribution's package manager
   (apt, dnf, yum, zypper, pacman or apk). `sudo` asks for the password before anything is
   downloaded. Without permission the other tools are still installed and the command to
   run is printed.
+- On Windows `qytrace init` installs a missing nmap too: a private copy in `tools_bin`,
+  unpacked from the official installer with a pinned SHA-256. No administrator is needed,
+  and Npcap is not installed.
 - A local tool that Homebrew installed shows `Homebrew` as its source, not `local`, and
   its version, also in reports.
 

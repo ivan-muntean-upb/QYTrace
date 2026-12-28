@@ -19,7 +19,6 @@ from __future__ import annotations
 import asyncio
 import os
 import re
-import sys
 import tempfile
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -31,7 +30,7 @@ from urllib.parse import parse_qsl, urlsplit
 from qytrace.config import Settings
 from qytrace.exceptions import ExecutionError, ToolNotFoundError
 from qytrace.logging import get_logger
-from qytrace.manager import ToolManager, find_in_path
+from qytrace.manager import ToolManager
 from qytrace.pipeline.context import (
     SessionContext,
     check_stage_files,
@@ -48,26 +47,15 @@ LOG = get_logger("engine")
 
 __all__ = ["Node", "NodeResult", "PipelineResult", "PipelineEngine", "StageEvent", "dependency_hint"]
 
-#: Native package-manager hints for external dependencies declared in
-#: ``registry.yaml`` (e.g. ``nmap`` for RustScan's service/version detection).
+#: What installs an external dependency declared in ``registry.yaml`` (e.g. ``nmap`` for RustScan's service/version detection).
 #: Graceful degradation per spec: a missing dependency only produces a warning,
 #: it never blocks a stage or the framework's initialization.
-_DEP_INSTALL_HINTS: dict[str, dict[str, str]] = {
-    "nmap": {
-        "win": "winget install -e --id Insecure.Nmap",
-        "darwin": "brew install nmap",
-        "linux": "sudo apt-get install nmap (or: dnf install nmap / pacman -S nmap)",
-    },
-}
+_DEP_INSTALL_HINTS = {"nmap": "qytrace init nmap"}
 
 
 def dependency_hint(dep: str) -> str:
-    """Return an install command for ``dep`` on the current platform."""
-    hints = _DEP_INSTALL_HINTS.get(dep)
-    if not hints:
-        return f"install `{dep}` and make sure it is on PATH"
-    platform_key = "win" if sys.platform.startswith("win") else "darwin" if sys.platform == "darwin" else "linux"
-    return hints.get(platform_key, hints["linux"])
+    """Return an install command for ``dep``."""
+    return _DEP_INSTALL_HINTS.get(dep) or f"install `{dep}` and make sure it is on PATH"
 
 
 @dataclass
@@ -275,7 +263,7 @@ class PipelineEngine:
     def build_tool(self, name: str) -> BaseTool:
         spec = self.tool_manager.spec(name)
         for dep in spec.check_deps if self.report_missing_deps else ():
-            if find_in_path(dep) is None:
+            if self.tool_manager.dependency(dep) is None:
                 LOG.warning(
                     "%s works best with `%s`, which was not found on PATH — %s.",
                     name,

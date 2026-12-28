@@ -11,7 +11,7 @@ When an API test fails, give QYTrace a browser recording and the OpenAPI contrac
 - **Local review** checks certificate identity and trust, summarizes HTTP traffic and compares recorded responses with OpenAPI 3.0 or 3.1.
 - **Dependencies** shows which programs and Python packages are available, where QYTrace looked and what failed last time.
 - **Reports** include HTML for reading, JSON for automation and comparisons with an earlier result.
-- **Optional integrations** include nine tool adapters, YAML pipelines, plugins, scheduling and finding triage.
+- **Optional integrations** include fifteen tool adapters, YAML pipelines, plugins, scheduling and finding triage.
 
 [Quick start](#quick-start) · [Menu](#menu) · [Usage](#usage) · [Dependencies](#dependencies) · [Settings](#settings) · [Troubleshooting](#troubleshooting) · [Development](#development)
 
@@ -26,7 +26,7 @@ Open a terminal in the directory containing `pyproject.toml` and `registry.yaml`
 
 The launcher prepares a project-local Python environment with [uv](https://docs.astral.sh/uv/). The first launch may download uv, Python and project dependencies. QYTrace supports Python 3.10 and later. The checkout selects Python 3.14 by default.
 
-**Seeing `0/9 ready` is normal on a fresh checkout.** The counter covers optional external utilities. The built-in review works with none installed. Opening the menu checks local availability and leaves the external programs alone.
+**Seeing `1/15 ready` is normal on a fresh checkout.** dnstwist is a Python program and arrives with QYTrace. The counter covers optional external utilities. The built-in review works with none installed. Opening the menu checks local availability and leaves the external programs alone.
 
 ### Where to type
 
@@ -152,27 +152,35 @@ The panel separates external utilities, system programs and Python packages. It 
 | `i` | Inspect the header and trailer of a local package without extracting it. |
 | Enter | Return to the previous screen. |
 
-### What the nine tools contribute
+### What the fifteen tools contribute
 
 Each row below describes the data you may see in an existing report. The readiness counter checks for a usable file. It cannot guarantee that an external program will start or that its output is complete.
 
 | Tool | Data in a saved run |
 | --- | --- |
+| alterx | Guessed subdomains, used by the next stage and left out of the report |
+| dnstwist | Registered look-alikes of a domain, and whether they accept mail |
+| dnsx | Hostnames that exist in DNS and their addresses |
 | ffuf | HTTP matches with response status and size |
 | Gitleaks | Potential secrets in local files, with file and line references |
 | gowitness | Screenshots and page metadata |
 | httpx | HTTP status, page title and technology information when available |
+| katana | Addresses a site links to in its pages, forms and scripts |
 | naabu | Host and port observations |
 | Nmap | Service names and version information when available |
 | Nuclei | Template findings and severity labels that need human review |
 | RustScan | Host and port observations |
 | subfinder | Hostnames associated with a domain |
+| TruffleHog | Potential keys in public GitHub repositories or a local folder. Keys are not tried out |
+| urlfinder | Old addresses from web archives, used by the next stage |
+
+`./qytrace pipeline deep-recon --target example.org` chains most of them. It guesses and checks subdomains, crawls the live sites and reports old addresses that still answer although no page links to them. It sends many requests, so run it only on systems you own or have permission to test.
 
 The external httpx program and the Python package of the same name have separate entries. A working Python import says nothing about the external program.
 
 ### Sources and package formats
 
-- **Local** means QYTrace checks an existing program at its configured path or on PATH. Nmap uses this source. On macOS `./qytrace init` installs a missing Nmap with [Homebrew](https://brew.sh), on Linux with the distribution's package manager, where `sudo` may ask for your password. A copy that Homebrew installed is listed as **Homebrew**, with its version.
+- **Local** means QYTrace checks an existing program at its configured path or on PATH. Nmap uses this source. `./qytrace init` installs a missing Nmap. On Windows it unpacks a private copy from nmap.org's installer, with no administrator rights needed. On macOS it uses [Homebrew](https://brew.sh). On Linux it uses the distribution's package manager, where `sudo` may ask for your password. A copy that Homebrew installed is listed as **Homebrew**, with its version.
 - **GitHub** means QYTrace checks the workspace copy under `tools_bin/`. The tool lock records platform-specific release files and their checksums.
 - **System** includes the Python interpreter, uv and applicable companion programs such as Chromium. **Python packages** shows direct runtime dependencies.
 

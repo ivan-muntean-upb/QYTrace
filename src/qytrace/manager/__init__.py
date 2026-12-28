@@ -44,6 +44,8 @@ from qytrace.manager.lock import (
     stale_reason,
     write_lock,
 )
+from qytrace.manager.nmap_windows import VERSION as WINDOWS_NMAP
+from qytrace.manager.nmap_windows import WindowsNmap
 from qytrace.manager.platform_map import Mapping, asset_patterns, get_target
 from qytrace.manager.registry import ToolRegistry, ToolSpec, load_registry
 from qytrace.manager.verify import ensure_binary, find_beside_python, find_in_path
@@ -260,6 +262,11 @@ class ToolManager:
             found = find_beside_python(spec.binary or name) or find_in_path(spec.binary or name)
             if found:
                 return Path(found)
+            if self._own_nmap(name):
+                own = WindowsNmap.executable(self.settings.tools_dir)
+                if own is None:
+                    raise ToolNotFoundError(f"{name} is not installed — run `qytrace init {name}`")
+                return own
             if self._homebrew(name) is not None:
                 raise ToolNotFoundError(
                     f"{name} is not installed — run `qytrace init {name}` to install it with Homebrew"
@@ -270,7 +277,7 @@ class ToolManager:
                     f"{name} is not installed — run `qytrace init {name}`, which runs `{package.shown}`"
                 )
             raise ToolNotFoundError(
-                f"{name} is a local tool and is not on PATH — install it with your package manager (apt/brew/winget)"
+                f"{name} is a local tool and is not on PATH — install it with your system's package manager"
             )
         return ensure_binary(self.settings.tools_dir, name, spec.binary)
 
@@ -284,6 +291,21 @@ class ToolManager:
         brew = find_brew() if formula is not None else None
         return (brew, formula) if brew is not None and formula is not None else None
 
+    def _own_nmap(self, name: str) -> bool:
+        """True for Nmap on Windows, which QYTrace unpacks into ``tools_dir`` itself."""
+        spec = self.registry.get(name)
+        if spec is None or not spec.is_local or spec.path:
+            return False
+        return WindowsNmap.offered(spec.binary or name, self.mapping)
+
+    def dependency(self, program: str) -> str | None:
+        """The path of a ``check_deps`` program: on PATH, or the copy QYTrace installed."""
+        found = find_in_path(program)
+        if found is None and self._own_nmap(program):
+            own = WindowsNmap.executable(self.settings.tools_dir)
+            return None if own is None else str(own)
+        return found
+
     def system_package(self, name: str) -> PackageInstall | None:
         """The Linux package manager that installs a ``source: local`` tool here. ``None`` on
         another system, for a tool with its own ``path``, and for any other tool."""
@@ -293,12 +315,14 @@ class ToolManager:
         return find_package(spec.binary or name, self.mapping)
 
     def source(self, name: str) -> str:
-        """Where ``name`` comes from: its repository, the package manager that installs or
-        installed it, or ``local``."""
+        """Where ``name`` comes from: its repository, ``nmap.org``, the package manager that
+        installs or installed it, or ``local``."""
         spec = self.spec(name)
         if not spec.is_local:
             return spec.repo
         if self.fetchable(name):
+            if self._own_nmap(name):
+                return "nmap.org"
             package = self.system_package(name)
             return "Homebrew" if package is None else package.program
         try:
@@ -309,15 +333,15 @@ class ToolManager:
         return "Homebrew" if self.installed_version(name) else "local"
 
     def fetchable(self, name: str) -> bool:
-        """True when QYTrace installs ``name`` itself: a github tool, or a local one that
-        Homebrew or the Linux distribution has, with no copy on PATH (that copy would be
-        the one used)."""
+        """True when QYTrace installs ``name`` itself: a github tool, Nmap on Windows, or a
+        local one that Homebrew or the Linux distribution has, with no copy on PATH (that
+        copy would be the one used)."""
         spec = self.registry.get(name)
         if spec is None:
             return False
         if not spec.is_local:
             return True
-        if self._homebrew(name) is None and self.system_package(name) is None:
+        if self._homebrew(name) is None and self.system_package(name) is None and not self._own_nmap(name):
             return False
         return find_in_path(spec.binary or name) is None
 
@@ -380,6 +404,8 @@ class ToolManager:
         or the Linux distribution installs is not pinned, and never reinstalled.
         """
         spec = self.registry.require(name)
+        if self._own_nmap(name):
+            return self._install_nmap(spec, force=force)
         if spec.is_local:
             package = self.system_package(name)
             return self._install_with_homebrew(spec) if package is None else self._install_package(spec, package)
@@ -416,11 +442,30 @@ class ToolManager:
         )
         return result
 
+    def _install_nmap(self, spec: ToolSpec, *, force: bool) -> InstallResult:
+        """Nmap on Windows: a copy on PATH is left alone, else the pinned release is unpacked."""
+        if self.is_installed(spec.name) and (
+            not self.fetchable(spec.name) or (self.installed_version(spec.name) == WINDOWS_NMAP and not force)
+        ):
+            version = self.installed_version(spec.name) or "—"
+            return InstallResult(spec, self.binary_path(spec.name), version, up_to_date=True)
+        binary = WindowsNmap(self.client, self.settings.tools_dir).install()
+        _write_state(
+            self.settings.tools_dir / f".{spec.name}.install.json",
+            {
+                "binary": str(binary.resolve()),
+                "version": WINDOWS_NMAP,
+                "os": self.mapping.os_name,
+                "arch": self.mapping.arch,
+            },
+        )
+        return InstallResult(spec, binary, WINDOWS_NMAP)
+
     def _install_with_homebrew(self, spec: ToolSpec) -> InstallResult:
         homebrew = self._homebrew(spec.name)
         if homebrew is None:
             raise QYTraceError(
-                f"{spec.name} is a local tool — install it with your package manager (apt/brew/winget), not via qytrace"
+                f"{spec.name} is a local tool — install it with your system's package manager, not via qytrace"
             )
         brew, formula = homebrew
         up_to_date = self.is_installed(spec.name)

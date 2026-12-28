@@ -107,8 +107,8 @@ def init_cmd(
     portable Chromium (Chrome for Testing) is downloaded too, so the screenshot
     stage works without a system browser. Skip it with ``--no-chromium``.
 
-    A missing nmap is installed too: with Homebrew on macOS, with the distribution's
-    package manager on Linux, where sudo may ask for your password.
+    A missing nmap is installed too: from nmap.org on Windows, with Homebrew on macOS,
+    with the distribution's package manager on Linux, where sudo may ask for your password.
 
     ``-v/--verbose`` traces each release resolution, download and extraction.
     """
@@ -127,7 +127,7 @@ def init_cmd(
         if manager.is_installed(name):
             note = f"{name} is a local tool, found at {manager.binary_path(name)}"
         else:
-            note = f"{name} is a local tool — install it with your package manager (apt/brew/winget)"
+            note = f"{name} is a local tool — install it with your system's package manager"
         console.print(f"[muted]{escape(note)}; skipping.[/muted]")
     targets, refused = _with_permission(manager, [n for n in requested if manager.fetchable(n)])
     lock_existed = manager.lock_path.exists()
@@ -448,7 +448,13 @@ def status_cmd(verbose: VerboseOption = False) -> None:
             animate=settings.animations,
         )
         console.print(
-            _status_view(rows, settings, chrome=_find_chrome(settings.tools_dir), plugins=manager.plugins)
+            _status_view(
+                rows,
+                settings,
+                chrome=_find_chrome(settings.tools_dir),
+                nmap=manager.dependency("nmap"),
+                plugins=manager.plugins,
+            )
         )
     finally:
         manager.close()

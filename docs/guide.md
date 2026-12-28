@@ -40,7 +40,7 @@ skip an optional file. Leaving both paths empty returns without running a check.
 Choose **?** for help, **a** to toggle animations or **q** to exit.
 
 The **Built in** row is separate from the external utilities table. A counter of
-`0/9` means no external binaries are available. Certificate, HAR and OpenAPI
+`1/15` on a fresh checkout means only dnstwist, which comes with QYTrace, is available. Certificate, HAR and OpenAPI
 review still work. A compact header keeps the menu visible in smaller windows.
 
 `state` answers the question "will it run": `ready` — the binary is in place
@@ -89,26 +89,44 @@ asked in one form: `» Target (domain, URL or host):`.
 
 | Tool | Purpose | Target |
 |---|---|---|
+| `alterx` | Guessing subdomains from known ones, for `dnsx` to check | Hostname or a list of hosts |
+| `dnstwist` | Registered look-alikes of your domain (phishing) | Domain |
+| `dnsx` | Checking which hostnames exist in DNS | Hostname or a list of hosts |
 | `ffuf` | Fuzzing directories, files and parameters | URL with `FUZZ` or a plain URL |
 | `gitleaks` | Finding secrets and keys | Local repository directory |
 | `gowitness` | Web page screenshots | URL or a list of web targets |
 | `httpx` | HTTP probing and technology detection | Domain, URL or a list of hosts |
+| `katana` | Crawling a site: pages, forms, addresses in scripts | URL or a list of web targets |
 | `naabu` | Finding open ports | Domain, IP or a list of hosts |
 | `nmap` | Service and version detection on open ports (`-sV`) | `host:port`, host or URL |
 | `nuclei` | Template-based vulnerability checks | Domain or URL |
 | `rustscan` | Fast open port discovery | Domain, IP or URL |
 | `subfinder` | Passive subdomain discovery | Domain |
+| `trufflehog` | Finding keys in public repositories | `https://github.com/<owner>`, `https://github.com/<owner>/<repo>` or a local directory |
+| `urlfinder` | Old addresses of a site from web archives | Domain, URL or a list of hosts |
 
 Other tools come as plugins — see "Plugins".
 
 `gitleaks` does not scan web addresses. It needs an existing local folder, for
 example `C:\Projects\app` or `/home/user/app`.
 
+`trufflehog` looks at a whole GitHub organisation, one repository with its history, or a
+local folder. It does **not** try the keys it finds: `registry.yaml` runs it with
+`--no-verification`. Take that flag out only for your own keys, because trying a key
+sends it to the service it belongs to. Without `GITHUB_TOKEN` in the environment GitHub
+allows about 60 requests an hour, which is enough for a repository but not for an
+organisation.
+
+`dnstwist` looks up a few thousand names, which takes about a minute. It opens no site.
+
+`urlfinder` reports no error when the archives do not answer, so an empty result does not
+prove that nothing is archived.
+
 Found secrets are **redacted by default**: gitleaks runs with `--redact`, and
 the framework also replaces the value with `REDACTED` while parsing, so a live
 key ends up neither in `report.json`/`report.html` nor in the session JSONL. To
 get the raw values (for example, to check a false positive), pass
-`qytrace run gitleaks --show-secrets` or set `redact_secrets: false` /
+`--show-secrets` to `qytrace run gitleaks` or `qytrace run trufflehog`, or set `redact_secrets: false` /
 `QYTRACE_REDACT_SECRETS=false`.
 
 `rustscan` passes the scanner a hostname instead of a URL and only discovers
@@ -119,13 +137,19 @@ on the ports naabu found.
 ### Local tools (`source: local`)
 
 `nmap` is a **local** tool: it is taken from `PATH`. When it is missing,
-`qytrace init` installs it with the system's own package manager:
+`qytrace init` installs it:
 
+- Windows: a private copy in `tools_bin\nmap\`, unpacked from the official installer of
+  nmap.org, whose SHA-256 is pinned. The installer itself is not run, so no administrator
+  is needed. The capture driver Npcap is not installed: service and version detection
+  works without it, raw scans (`-sS`, `-O`) need the official installer;
 - macOS: `brew install nmap`, when [Homebrew](https://brew.sh) is there;
 - Linux: `apt-get`, `dnf`, `yum`, `zypper`, `pacman` or `apk`, whichever the
   distribution has. This needs root, so `sudo` asks for your password first. With
   no terminal to ask on, or when you refuse, the other tools are still installed and
   the command to run yourself is printed.
+
+A copy on `PATH` always wins over the one in `tools_bin`.
 
 On macOS the directories of Homebrew and
 MacPorts (`/opt/homebrew/bin`, `/usr/local/bin`, `/opt/local/bin`) are searched
@@ -138,10 +162,13 @@ nmap:
   binary: nmap        # looked up in PATH; an explicit `path: /opt/nmap/bin/nmap` also works
 ```
 
+`dnstwist` is local too, but nothing has to be installed for it: it is a Python package
+QYTrace depends on, and its source column says `Python`.
+
 This way any tool already installed (`masscan`, your own script) can be added
 to the registry without a GitHub release. Apart from nmap, `qytrace init`
 skips such tools (the user installs them), and `qytrace status` shows them as `ready` if the binary is
-found in `PATH`, otherwise `not installed`; the source column says `local`, or
+found in `PATH`, otherwise `not installed`; the source column says `local`, `nmap.org`, or
 `Homebrew` with the version for a copy that Homebrew installed. A
 pipeline that needs a missing local tool does not start (code 2) until it is
 installed or the stage is removed.
@@ -201,6 +228,9 @@ qytrace pipeline recon-to-vuln --plan
 
 # A pipeline from pipelines/<name>.yaml (see "Your own pipelines")
 qytrace pipeline ports-to-vuln --target example.com
+
+# Guessed subdomains, a crawl and old addresses from web archives (many requests)
+qytrace pipeline deep-recon --target example.com --rate-limit 50
 
 # After the scan the pipeline checks TLS certificates, domain mail spoofing
 # (SPF/DMARC), the danger of found CVEs and VirusTotal reputation — any of
@@ -533,6 +563,7 @@ skipped with a warning — the scan does not fail because of it.
 |---|---|---|---|
 | **TLS certificates** | expired (high); expires in ≤ 7 days (medium) or ≤ 30 days (low); untrusted or self-signed; issued for another name; the server negotiates at most TLS 1.1 or older | what httpx already got in the handshake (`-tls-grab`), no new connections | — |
 | **Surface** | hosts under the seed that the scanned ones give away and no stage found: names in certificates, in the Content-Security-Policy, in the page, in redirects and CNAMEs. Recorded as hosts (`tool: surface`), **not scanned** | what httpx already got in the same response (`-tls-grab`, `-extract-fqdn`), no new connections | — |
+| **Forgotten addresses** | only after a pipeline with both katana and `urlfinder` → httpx (`deep-recon`): old addresses that still answer and that no crawled page links to. A backup, log or settings file is a `medium` finding, an old API version beside a newer one `low`, the other pages of a host one `info` finding. A site that gives several addresses the same answer is taken for one that answers "200 OK" to anything, and those are left out | what the stages already found, no new connections | — |
 | **Mail spoofing** | a verdict for the seed domain — `protected` / `partial` / `spoofable` — from SPF and DMARC (including `pct`, `sp`, `+all` and DMARC inherited from the parent domain) | DNS-over-HTTPS (Cloudflare, then Google): the resolver sees only the domain name | `--no-mail` |
 | **Subdomain takeover** | a subdomain with a "dangling" CNAME to a third-party service (GitHub Pages, Heroku, S3, Azure…) whose resource no longer exists — it can be taken over (high) | DoH for the CNAME + one GET to the service's own edge (github/heroku/…), **not to your origin**, only for hosts whose CNAME matched | `--no-takeover` |
 | **CVE danger** | for nuclei findings with a CVE: exploited in real attacks (CISA KEV), probability of an attack within 30 days (EPSS), a public exploit and a Metasploit module (Exploit-DB) → priority `fix now` / `fix soon` | the KEV and Exploit-DB catalogs are downloaded whole once a day into `cache_dir`; only CVE numbers go to EPSS | `--no-intel` |
@@ -808,6 +839,17 @@ nodes:
     tags: cve               # optional: nuclei -tags for this stage
     rate_limit: 50          # optional: requests/sec limit of this stage (>=1)
 ```
+
+`input_from` can also list several earlier stages, `input_from: [subdomains, resolved]`:
+the stage gets the targets of all of them, each once, and is skipped only when all of
+them failed.
+
+`pipelines/deep-recon.yaml` is the second example. It guesses subdomains (alterx, checked
+by dnsx), crawls every live site (katana), asks web archives for its old addresses
+(urlfinder) and opens those with httpx. Guessed names and archived addresses are only
+candidates: they are passed on, but not written to the report. A check after the scan then
+reports what still answers although the crawl met no link to it — see **Forgotten
+addresses** in the table of checks.
 
 A stage's `severity`/`tags`/`rate_limit` options override the shared ones
 (`--severity`/`--tags`/`--rate-limit` and the settings) **for that stage**; a
@@ -1370,7 +1412,7 @@ qytrace/
   pipelines/             built-in pipelines and the YAML loader
   plugin.py              the tool adapter contract: the built-in tools are described by it
                          and plugins are written against it (stable within its version)
-  tools/                 adapters for nine external tools (incl. the local nmap) and the shared
+  tools/                 adapters for the external tools (incl. the local nmap) and the shared
                          adapter for plugin manifests
   posture/               checks after the scan: TLS, mail spoofing (SPF/DMARC), subdomain takeover
   threatintel.py         CVE danger: CISA KEV, EPSS, Exploit-DB
@@ -1380,7 +1422,7 @@ qytrace/
   resources.py           package data and user directories (workspace / installed)
 tests/                   unit and integration tests
 registry.yaml            the declarative release registry (in the wheel — qytrace/data/)
-pipelines/               your own YAML pipelines (example: ports-to-vuln.yaml; in the wheel — qytrace/data/)
+pipelines/               your own YAML pipelines (examples: ports-to-vuln.yaml, deep-recon.yaml; in the wheel — qytrace/data/)
 qytrace.bat               Windows launcher (bootstrap + CLI)
 qytrace / start.sh        Linux/macOS launcher (bootstrap + CLI)
 ```

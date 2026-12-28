@@ -38,7 +38,7 @@ from qytrace.hud import (
     join,
 )
 from qytrace.logging import console
-from qytrace.manager import ToolManager, find_in_path
+from qytrace.manager import ToolManager
 from qytrace.manager.plugins import PluginSet, State
 from qytrace.pipeline.engine import (
     NodeResult,
@@ -583,7 +583,12 @@ def _plugins_line(plugins: PluginSet | None) -> str:
 
 
 def _status_view(
-    rows: list[_ToolRow], settings: Settings, *, chrome: str | None, plugins: PluginSet | None = None
+    rows: list[_ToolRow],
+    settings: Settings,
+    *,
+    chrome: str | None,
+    nmap: str | None = None,
+    plugins: PluginSet | None = None,
 ) -> HudFrame:
     """``status`` as one panel: the tools (where they are looked for, and the plugins
     by state), the external dependencies, the effective settings."""
@@ -599,7 +604,7 @@ def _status_view(
     deps.add_column("dependency", style="tool", no_wrap=True)
     deps.add_column("state", no_wrap=True)
     deps.add_column("detail", ratio=1)
-    deps.add_row(*_dep_row("nmap", find_in_path("nmap"), "rustscan (service/version detection)"))
+    deps.add_row(*_dep_row("nmap", nmap, "rustscan (service/version detection)"))
     deps.add_row(*_dep_row("chrome/chromium", chrome, "gowitness (screenshots)"))
 
     def flag(value: bool, off: str = "off") -> Text:

@@ -63,6 +63,15 @@ def _no_system_packages(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _no_nmap_download(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Never fetch Nmap from nmap.org on the Windows machine the tests run on.
+
+    A test that wants it offered patches :class:`~qytrace.manager.WindowsNmap` itself.
+    """
+    monkeypatch.setattr("qytrace.manager.WindowsNmap.offered", staticmethod(lambda _binary, _mapping: False))
+
+
+@pytest.fixture(autouse=True)
 def _no_homebrew(monkeypatch: pytest.MonkeyPatch) -> None:
     """Never see, or run, the Homebrew of the Mac the tests run on.
 
