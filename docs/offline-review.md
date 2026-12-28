@@ -131,49 +131,6 @@ by itself establish a security issue.
   data, unsupported encodings and bodies larger than 512 KiB of recorded
   text are incomplete. Work limits also apply to nested and repeated input.
 
-## Compare two accounts (IDOR)
-
-To check whether a site keeps accounts apart, register **two ordinary accounts
-you own** on a site you are permitted to test, record each one's session as a
-separate HAR, then compare them. No request is sent and nothing is replayed: the
-two files are read and compared.
-
-```sh
-qytrace review --har alice.har --access bob.har --save idor
-qytrace review --har alice.har --access bob.har \
-  --markers-a alice-ids.json --markers-b bob-ids.json --save idor
-```
-
-The check reports two things.
-
-- **Same object, both accounts.** The exact resource (method and path, for
-  example `GET /api/orders/9981`) that returned a 2xx response to *both*
-  sessions. For a site that isolates accounts, each account should only reach
-  its own objects, so any overlap is worth checking. It may be a shared or
-  public resource, or it may be broken access control — the report cannot tell
-  which, so confirm each one by hand.
-- **Markers of the other account.** Optional, and the stronger signal. A marker
-  file lists that account's **own** private strings — its e-mail, its user id, a
-  note only it should see:
-
-  ```json
-  { "markers": ["bob@uni.example", "5000", "a-note-only-bob-should-see"] }
-  ```
-
-  `--markers-a` describes account A (the `--har` session), `--markers-b`
-  account B (the `--access` session). The check reports where one session
-  *received* the other account's marker in a response — the clearest sign one
-  account saw the other's data (reported as high) — and, separately, where a
-  session merely *referenced* the other's marker in a request, which is what you
-  do on purpose when probing (reported as informational).
-
-Each marker is at least 4 characters; a file holds at most 200. The report never
-prints a marker, an id, a URL with an id in it, or any body: it carries only the
-method, the endpoint with ids blanked to `{id}`, status codes, one-based HAR
-entry numbers and counts. It lists at most 50 shared endpoints and 50 marker
-findings; the counts above them are complete. Record each account in its own
-private browser session so one account's cookies never enter the other's HAR.
-
 ### Add browser observations
 
 If you recorded browser warnings, put them in a separate JSON file and run
@@ -193,6 +150,66 @@ same kind on the same entry count once.
 | Event kind | `cookie_blocked`, `cors_error`, `mixed_content`, `certificate_error`, `csp_violation`, `permission_denied`, `resource_blocked`, `isolation_error` |
 | Permission | `camera`, `microphone`, `geolocation`, `notifications`, `clipboard` |
 | State | `allowed`, `blocked`, `prompt`, `unknown` |
+
+## Compare two accounts (IDOR)
+
+To check whether a site keeps accounts apart, register **two ordinary accounts
+you own** on a site you are permitted to test. Record each one in its own private
+browser window, export both sessions as HAR files with content, then compare them.
+No request is sent or replayed.
+
+```sh
+qytrace review --har alice.har --access bob.har --save idor
+qytrace review --har alice.har --access bob.har \
+  --markers-a alice-ids.json --markers-b bob-ids.json --save idor-markers
+```
+
+### Objects both accounts got
+
+The same object (method, host and path, for example `GET /api/orders/9981`) that
+answered both sessions with a 2xx or 304. It may be public, or it may be broken
+access control. The recordings cannot tell which, so check each one by hand.
+
+A path segment names an object when it is a number, a UUID, an e-mail address or a
+code such as `ORD-1234`. A query parameter does when its name says so, for example
+`id` or `user_id`. Page numbers, CORS preflights, scripts, styles and fonts are left out.
+
+### Markers of the other account
+
+This is the stronger signal. A marker file lists strings that **only that account**
+should see: its e-mail, its user id, a note you typed into it.
+
+```json
+{ "markers": ["bob@uni.example", "user-5000", "a-note-only-bob-should-see"] }
+```
+
+`--markers-a` belongs to the `--har` session and `--markers-b` to the `--access`
+session. Each works alone, but then only the other session is searched.
+
+| Severity | Meaning |
+| --- | --- |
+| High | A response held the other account's marker, and the request had not sent it. |
+| Medium | The request asked for the other account's marker and got a success. |
+| Info | The request asked for it and got no success. |
+
+Markers match whole values in any letter case: `5000` is not found in `150001`.
+JSON, HTML and URL escapes are undone first. A file holds up to 200 markers of at
+least 4 characters. A marker that fits both accounts is refused.
+
+A zero only means something if there was data to search. The report says so when
+bodies are missing from the export, and when an account's markers never appear in
+its own recording, which usually means the files are swapped.
+
+### What the report shows
+
+Markers are referred to by their position in the file. An endpoint is shown as its
+method, host and path, with ids as `{id}` and other unusual parts as `{...}`. A
+plain word stays visible, so a user name in an address such as `/users/bob` is
+shown unless you list it as a marker. Up to 50 rows are listed in each table, high
+findings first. The counts are complete.
+
+Ids sent in a request body, such as GraphQL variables, are not compared between the
+accounts. WebSocket messages and the text inside PDF or archive files are not searched.
 
 ## Save or compare
 

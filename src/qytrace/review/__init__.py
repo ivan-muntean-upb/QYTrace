@@ -67,6 +67,12 @@ def _changes(current: dict[str, Any], previous: dict[str, Any]) -> dict[str, str
     return results
 
 
+def _own_markers(path: Path | None, label: str) -> list[str] | None:
+    if path is None:
+        return None
+    return read_markers(read_object(path, f"{label} markers"), label)
+
+
 def review(
     *,
     cert: Path | None = None,
@@ -85,7 +91,8 @@ def review(
 ) -> dict[str, Any]:
     """Summarize the supplied local data. Reading a certificate does not authenticate a HAR."""
     if demo:
-        if any(v is not None for v in (cert, name, roots, at, har, events, openapi, access, markers_a, markers_b)):
+        inputs = (cert, name, roots, at, har, events, openapi, access, markers_a, markers_b)
+        if any(v is not None for v in inputs):
             raise InputError("Use --demo on its own, without real input files or names.")
         cert, roots = DEMO_DIR / "chain.crt", DEMO_DIR / "root.crt"
         name, at = "demo.example", DEMO_TIME
@@ -93,10 +100,8 @@ def review(
         har, events = DEMO_DIR / "visit.har", DEMO_DIR / "events.json"
     if access is not None and har is None:
         raise InputError("--access compares a second account against --har; supply --har too.")
-    if markers_a is not None and har is None:
-        raise InputError("--markers-a lists account A's own identifiers; it needs --har.")
-    if markers_b is not None and access is None:
-        raise InputError("--markers-b lists account B's own identifiers; it needs --access.")
+    if access is None and (markers_a is not None or markers_b is not None):
+        raise InputError("--markers-a and --markers-b compare two accounts. Each needs --access.")
     if cert is None and har is None:
         raise InputError("Choose --cert, --har, both, or --demo.")
     if cert is None and (name is not None or roots is not None or at is not None or show_names):
@@ -133,26 +138,14 @@ def review(
         report["notes"].extend(browser.pop("notes"))
         report.update(browser)
         if access is not None:
-            report["access"] = compare_access(
+            compared = compare_access(
                 recording,
                 read_object(access, "account B HAR", 16),
-                markers_a=read_markers(read_object(markers_a, "account A markers"), "account A") if markers_a else None,
-                markers_b=read_markers(read_object(markers_b, "account B markers"), "account B") if markers_b else None,
+                markers_a=_own_markers(markers_a, "account A"),
+                markers_b=_own_markers(markers_b, "account B"),
             )
-            report["notes"].append(
-                "Cross-account check compares two recordings only. It cannot prove access control is "
-                "broken: a shared object may be public. Confirm each finding by hand."
-            )
-            if not report["access"]["markers_supplied"]:
-                report["notes"].append(
-                    "Without --markers-a / --markers-b only shared object ids are compared. Give each "
-                    "account's own identifiers to catch one account receiving the other's data."
-                )
-            elif report["access"]["leaked_to_other_account"]:
-                report["notes"].append(
-                    "One account's session received the other account's marker in a response. "
-                    "This is the strongest sign of cross-account data exposure — check those entries first."
-                )
+            report["notes"].extend(compared.pop("notes"))
+            report["access"] = compared
         if openapi is not None:
             contract = check_contract(read_contract(openapi), recording["log"]["entries"])
             report["contract"] = contract

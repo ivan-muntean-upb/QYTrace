@@ -5,220 +5,442 @@ test. You register two ordinary accounts yourself, record each one's browser ses
 HAR, and this module compares the two files. It reports two things:
 
 * **Same object, both accounts.** The same concrete resource (``/api/orders/9981``) that
-  returned a success to *both* sessions. For a site that keeps accounts apart, each account
-  should only reach its own objects, so an overlap is worth a look — it may be a shared or
-  public resource, or it may be broken access control.
-* **Leaked markers.** If you tell it each account's own private identifiers (its e-mail, its
-  user id, a note only it should see), it reports where one account's session *received* the
-  other's marker in a response — the clearest sign one account saw the other's data.
+  answered *both* sessions with a success. It may be public, or it may be broken access
+  control: the recordings cannot tell which.
+* **Markers of the other account.** Given each account's own private strings (its e-mail,
+  its user id, a note only it should see), it reports where one session *received* the
+  other's marker, and where it asked for one and was answered.
 
-Nothing here touches the network: no request is replayed, the two HARs are read and compared
-and that is all. And like the rest of :mod:`qytrace.review`, no raw value crosses into the
-report — not an id, a marker, a URL with an id in it, a body or a header. The report carries
-only method, a path *template* with ids blanked to ``{id}``, status codes, entry numbers and
-counts, so it is safe to keep beside the recordings and to share.
+Nothing here touches the network: no request is replayed. And like the rest of
+:mod:`qytrace.review`, no id, marker, header or body crosses into the report. An endpoint is
+shown as its method, host and path with every segment that looks like a value blanked. A plain
+word in a path cannot be told from a user name, so it is shown unless it is one of the markers.
 """
 
 from __future__ import annotations
 
 import base64
+import html
 import re
+import unicodedata
 from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import parse_qsl, unquote, unquote_plus
 
 from .browser import MAX_ENTRIES
 from .files import InputError
 
 __all__ = ["compare_access", "read_markers"]
 
-#: How much of one entry's text is scanned for a marker.
-_MAX_SCAN = 512 * 1024
 #: Markers shorter than this match too much to be useful.
 _MIN_MARKER = 4
 _MAX_MARKERS = 200
-#: How many rows each list in the report holds; the counts above them are complete.
+#: How many rows each list in the report holds; the counts beside them are complete.
 _MAX_ROWS = 50
 
-#: A path segment or value that names one object: a number, a UUID, a long hex id or a
-#: long token with a digit in it. ``v1`` / ``v2`` (a version) is left alone on purpose.
-_NUMBER = re.compile(r"\d+")
-_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
-_HEX = re.compile(r"[0-9a-f]{12,}", re.I)
-_TOKEN = re.compile(r"[A-Za-z0-9_-]{16,}")
+# urllib's own splitter caches its input, which can hold credentials and tokens.
+_URL = re.compile(r"(?:https?|wss?)://([^/?#]*)([^?#]*)(?:\?([^#]*))?", re.I | re.ASCII)
+_HOST = re.compile(r"[a-z0-9_.:\[\]-]+", re.ASCII)
+_METHODS = {"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}
+
+_VERSION = re.compile(r"v\d{1,3}(?:[._]\d{1,3})*", re.I | re.ASCII)
+_EXTENSION = re.compile(r"\.[a-z][a-z0-9]{0,4}$", re.I | re.ASCII)
+_HEX = re.compile(r"[0-9a-f]{12,}", re.I | re.ASCII)
+_WORD = re.compile(r"[a-z]{1,24}(?:[-_.][a-z]{1,24})*", re.I | re.ASCII)
+#: Query parameters that name an object. ``page=2`` or ``limit=20`` does not.
+_ID_NAME = re.compile(
+    r"(?:id|uid|uuid|guid|user|account|order|customer|invoice|document|doc|file|profile|member|owner"
+    r"|email)s?|.*[_.-]ids?|.*(?:user|account|order|customer|invoice|document|doc|file|item)ids?",
+    re.I | re.ASCII,
+)
+_CAMEL_ID = re.compile(r".*[a-z0-9]I[dD]s?", re.ASCII)
+#: These name the application, not something an account owns.
+_APP_NAMES = {"client_id", "clientid", "app_id", "appid"}
+
+_ESCAPE = re.compile(r"\\(?:u([0-9a-f]{4})|x([0-9a-f]{2})|(.))", re.I | re.S | re.ASCII)
+_CONTROL = {"n": "\n", "r": "\r", "t": "\t", "b": " ", "f": " "}
+#: Types nobody keeps private text in, so a missing body there says nothing.
+_MEDIA = ("image/", "font/", "audio/", "video/", "text/css")
 
 
-def _is_id(value: str) -> bool:
-    if _NUMBER.fullmatch(value) or _UUID.fullmatch(value) or _HEX.fullmatch(value):
-        return True
-    return bool(_TOKEN.fullmatch(value) and any(ch.isdigit() for ch in value))
+def _fold(text: str) -> str:
+    return unicodedata.normalize("NFC", text).casefold()
+
+
+def _unescape(text: str) -> str:
+    """Undo JSON / JavaScript escapes: many servers write every non-ASCII letter as one."""
+
+    def one(match: re.Match[str]) -> str:
+        code = match[1] or match[2]
+        return chr(int(code, 16)) if code else _CONTROL.get(match[3], match[3])
+
+    # An emoji is written as two escapes; joined, they are one character again.
+    plain = _ESCAPE.sub(one, text)
+    return plain.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+
+
+def _readings(text: str) -> list[str]:
+    """``text`` as recorded, and with the wrappings a value travels in taken off."""
+    out = [text]
+    if "&" in text:
+        out.append(html.unescape(out[-1]))
+    for _ in range(2):  # JSON is often carried inside JSON
+        if "\\" in out[-1]:
+            out.append(_unescape(out[-1]))
+    if "%" in out[-1] or "+" in out[-1]:
+        out.append(unquote_plus(out[-1]))
+    return [_fold(item) for item in dict.fromkeys(out)]
+
+
+class _Markers:
+    """One account's private strings, found as whole values: ``5000`` is not in ``150001``."""
+
+    def __init__(self, values: list[str]) -> None:
+        self._items = [(text, self._whole(text)) for text in map(_fold, values)]
+
+    @staticmethod
+    def _whole(text: str) -> re.Pattern[str]:
+        before = r"(?<![^\W_])" if text[:1].isalnum() else ""
+        after = r"(?![^\W_])" if text[-1:].isalnum() else ""
+        if text.isdecimal():  # nor in 0.5000 or 5000.75
+            before, after = before + r"(?<!\d\.)", after + r"(?!\.\d)"
+        return re.compile(before + re.escape(text) + after)
+
+    def __bool__(self) -> bool:
+        return bool(self._items)
+
+    def found(self, text: str) -> set[int]:
+        """Positions (from 1, in the order given) of the markers that ``text`` holds."""
+        readings = _readings(text)
+        return {
+            n
+            for n, (marker, whole) in enumerate(self._items, 1)
+            # The plain search is much the faster, and nearly always answers no.
+            if any(marker in reading and whole.search(reading) for reading in readings)
+        }
+
+    def inside(self, text: str) -> bool:
+        """Whether ``text`` holds a marker at all, even as part of a longer word: enough to
+        keep it out of the report, though not to call it a finding."""
+        readings = _readings(text)
+        return any(marker in reading for marker, _ in self._items for reading in readings)
+
+    def overlaps(self, other: _Markers) -> bool:
+        return any(other.found(text) for text, _ in self._items)
+
+
+def read_markers(obj: dict[str, Any], label: str) -> list[str]:
+    """The ``{"markers": [...]}`` list from a marker file, checked and in its own order."""
+    raw = obj.get("markers")
+    if not isinstance(raw, list) or not raw:
+        raise InputError(f'The {label} marker file must hold a non-empty "markers" list.')
+    if len(raw) > _MAX_MARKERS:
+        raise InputError(f"Too many {label} markers (at most {_MAX_MARKERS}).")
+    out: list[str] = []
+    for n, item in enumerate(raw, 1):
+        if not isinstance(item, str):
+            raise InputError(f"Marker {n} of {label} must be a string.")
+        if len(item.strip()) < _MIN_MARKER:
+            raise InputError(f"Marker {n} of {label} must be at least {_MIN_MARKER} characters.")
+        out.append(item.strip())
+    return out
 
 
 @dataclass
 class _Request:
-    """One entry, reduced to what the comparison needs. The raw request/response stay
-    referenced for the marker scan; no text is copied until then."""
-
     n: int
     method: str
-    host: str
-    template: str
-    concrete: str
     status: int
-    has_id: bool
+    endpoint: str
     request: dict[str, Any]
     response: dict[str, Any]
 
+    @property
+    def answered(self) -> bool:
+        # 304: the server agreed that the copy the browser holds may be used.
+        return 200 <= self.status < 300 or self.status == 304
+
 
 @dataclass
-class _Profile:
-    label: str
+class _Session:
     requests: list[_Request] = field(default_factory=list)
-    endpoints: set[str] = field(default_factory=set)
-    #: (method, host, template) -> concrete object -> the first 2xx entry that reached it.
-    objects: dict[str, dict[str, int]] = field(default_factory=dict)
+    #: The exact object (never reported) -> the first entry that was answered with it.
+    objects: dict[tuple[Any, ...], _Request] = field(default_factory=dict)
+
+    @property
+    def endpoints(self) -> set[str]:
+        return {item.endpoint for item in self.requests}
 
 
-def read_markers(obj: dict[str, Any], label: str) -> list[str]:
-    """The ``{"markers": [...]}`` list from a marker file, checked. Each is one account's own
-    private string (e-mail, id, a secret value); the values never reach the report."""
-    raw = obj.get("markers")
-    if not isinstance(raw, list) or not raw:
-        raise InputError(f"The {label} file must hold a non-empty \"markers\" list.")
-    if len(raw) > _MAX_MARKERS:
-        raise InputError(f"Too many {label} markers (at most {_MAX_MARKERS}).")
-    out: list[str] = []
-    for item in raw:
-        if not isinstance(item, str):
-            raise InputError(f"Each {label} marker must be a string.")
-        text = item.strip()
-        if len(text) < _MIN_MARKER:
-            raise InputError(f"Each {label} marker must be at least {_MIN_MARKER} characters.")
-        out.append(text.lower())
-    return list(dict.fromkeys(out))
+def _is_id(value: str, markers: list[_Markers]) -> bool:
+    """Whether a path segment or parameter value names one object."""
+    if "@" in value or any(known.found(value) for known in markers):
+        return True
+    if _VERSION.fullmatch(value):
+        return False
+    stem = _EXTENSION.sub("", value)
+    digits = sum(ch.isdigit() for ch in stem)
+    if stem.isdecimal() or _HEX.fullmatch(stem.replace("-", "")):
+        return True
+    # ORD-1234, invoice_2024_17, dQw4w9WgXcQ; but not oauth2, i18n or step-2.
+    return digits >= 3 or (digits > 0 and len(stem) >= 8 and stem.isalnum())
 
 
-def _entries(har: dict[str, Any], label: str) -> list[dict[str, Any]]:
+def _segment(value: str, markers: list[_Markers]) -> str:
+    if not value:
+        return ""
+    if _is_id(value, markers):
+        return "{id}"
+    plain = _VERSION.fullmatch(value) or _WORD.fullmatch(value)
+    return value if plain and not any(known.inside(value) for known in markers) else "{...}"
+
+
+def _host(value: str, markers: list[_Markers]) -> str:
+    if not _HOST.fullmatch(value):
+        return "{host}"
+    if not any(known.inside(value) for known in markers):
+        return value
+    labels = [
+        "{id}" if any(known.inside(label) for known in markers) else label
+        for label in value.split(".")
+    ]
+    return ".".join(labels) if "{id}" in labels else "{host}"
+
+
+def _locate(method: str, url: str, markers: list[_Markers]) -> tuple[str, tuple[Any, ...] | None]:
+    """The endpoint fit to print, and an internal key for the exact object, if it names one."""
+    shown = method if method in _METHODS else "OTHER"
+    match = _URL.match(url)
+    if not match:
+        return f"{shown} (not a web address)", None
+    every = markers
+    # Nearly every address holds no marker. Ask once here, not again for each of its parts.
+    markers = [known for known in every if known.inside(url) or known.inside(unquote(url))]
+    host = match[1].rpartition("@")[2].lower()  # without any user:password@
+    segments = [unquote(part) for part in match[2].rstrip("/").split("/")]
+    # Only parameters that name an object count. Two visits to the same order may still
+    # differ in a cache-buster or a campaign tag.
+    named = sorted(
+        (name, value)
+        for name, value in parse_qsl(match[3] or "", keep_blank_values=True)
+        if _is_id(value, markers)
+        and name.lower() not in _APP_NAMES
+        and (
+            _ID_NAME.fullmatch(name)
+            or _CAMEL_ID.fullmatch(name)
+            or any(known.found(value) for known in markers)
+        )
+    )
+    path = "/".join(_segment(part, markers) for part in segments) or "/"
+    names = [
+        name if _segment(name, markers) == name else "{...}"
+        for name in dict.fromkeys(name for name, _ in named)
+    ]
+    query = "?" + "&".join(f"{name}={{id}}" for name in names) if names else ""
+    endpoint = f"{shown} {_host(host, markers)}{path}{query}"
+    if any(known.inside(endpoint) for known in every):  # one that spans several segments
+        endpoint = f"{shown} (address hidden: it holds a marker)"
+    if not named and not any(_is_id(part, markers) for part in segments):
+        return endpoint, None
+    return endpoint, (method, host, tuple(segments), tuple(named))
+
+
+def _is_code(entry: dict[str, Any], response: dict[str, Any]) -> bool:
+    """Scripts, styles and fonts: everyone gets the same, whatever number is in the name."""
+    content = response.get("content")
+    mime = content.get("mimeType") if isinstance(content, dict) else None
+    mime = mime.lower() if isinstance(mime, str) else ""
+    return (
+        entry.get("_resourceType") in ("script", "stylesheet", "font")
+        or "javascript" in mime
+        or mime.startswith(("text/css", "font/"))
+    )
+
+
+def _entries(har: dict[str, Any], label: str) -> list[Any]:
     log = har.get("log")
     entries = log.get("entries") if isinstance(log, dict) else None
     if not isinstance(entries, list) or len(entries) > MAX_ENTRIES:
-        raise InputError(f"Expected the {label} HAR's log.entries with at most {MAX_ENTRIES} entries.")
+        raise InputError(f"Expected {label} HAR log.entries with at most {MAX_ENTRIES} entries.")
     return entries
 
 
-def _template_and_object(method: str, url: str) -> tuple[str, str, bool]:
-    """``(template, concrete, has_id)``: the endpoint with ids blanked, an internal key for
-    the exact object, and whether the address carries an id at all."""
-    parts = urlsplit(url)
-    host = parts.netloc.split("@")[-1].lower()  # drop any user:pass@ before the host
-    segments = parts.path.split("/")
-    template_path = "/".join("{id}" if seg and _is_id(seg) else seg for seg in segments)
-    query = parse_qsl(parts.query, keep_blank_values=True)
-    names = sorted({name for name, _ in query})
-    id_query = sorted(f"{name}={value}" for name, value in query if _is_id(value))
-    has_id = template_path != parts.path or bool(id_query)
-    suffix = f"?{','.join(names)}" if names else ""
-    template = f"{method} {host}{template_path}{suffix}"
-    concrete = f"{method} {host}{parts.path}" + (f"?{';'.join(id_query)}" if id_query else "")
-    return template, concrete, has_id
-
-
-def _profile(har: dict[str, Any], label: str) -> _Profile:
-    profile = _Profile(label=label)
-    for n, entry in enumerate(_entries(har, label), start=1):
+def _session(entries: list[Any], label: str, markers: list[_Markers]) -> _Session:
+    session = _Session()
+    for n, entry in enumerate(entries, start=1):
+        error = InputError(f"Malformed {label} HAR entry {n}.")
         if not isinstance(entry, dict):
-            raise InputError(f"Malformed {label} HAR entry {n}.")
+            raise error
         request, response = entry.get("request"), entry.get("response")
         if not isinstance(request, dict) or not isinstance(response, dict):
-            raise InputError(f"Malformed {label} HAR entry {n}.")
-        url, status = request.get("url"), response.get("status")
-        method = request.get("method")
+            raise error
+        url, method, status = request.get("url"), request.get("method"), response.get("status")
         if not isinstance(url, str) or not isinstance(method, str) or type(status) is not int:
-            raise InputError(f"Malformed {label} HAR entry {n}.")
-        template, concrete, has_id = _template_and_object(method.upper(), url)
-        profile.endpoints.add(template)
-        item = _Request(n, method.upper(), _host_of(url), template, concrete, status, has_id, request, response)
-        profile.requests.append(item)
-        if has_id and 200 <= status < 300:
-            profile.objects.setdefault(template, {}).setdefault(concrete, n)
-    return profile
+            raise error
+        method = method.upper()
+        endpoint, key = _locate(method, url, markers)
+        item = _Request(n, method, status, endpoint, request, response)
+        session.requests.append(item)
+        # A CORS preflight succeeds for anyone; it says nothing about the object.
+        if key and item.answered and method != "OPTIONS" and not _is_code(entry, response):
+            session.objects.setdefault(key, item)
+    return session
 
 
-def _host_of(url: str) -> str:
-    return urlsplit(url).netloc.split("@")[-1].lower()
+def _shared_objects(a: _Session, b: _Session) -> tuple[list[dict[str, Any]], int]:
+    """Objects that answered both accounts, one row an endpoint."""
+    shared = sorted(a.objects.keys() & b.objects.keys(), key=lambda key: a.objects[key].n)
+    counts = Counter(a.objects[key].endpoint for key in shared)
+    rows: dict[str, dict[str, Any]] = {}
+    for key in shared:
+        endpoint = a.objects[key].endpoint
+        rows.setdefault(
+            endpoint,
+            {
+                "endpoint": endpoint,
+                "objects": counts[endpoint],
+                "example_entry_a": a.objects[key].n,
+                "example_entry_b": b.objects[key].n,
+            },
+        )
+    return list(rows.values()), len(shared)
 
 
-def _shared_objects(a: _Profile, b: _Profile) -> tuple[list[dict[str, Any]], int]:
-    """Objects (exact method+path) that returned 2xx to both accounts, grouped by endpoint."""
-    rows: list[dict[str, Any]] = []
-    total = 0
-    for template in sorted(a.objects.keys() & b.objects.keys()):
-        shared = a.objects[template].keys() & b.objects[template].keys()
-        if not shared:
-            continue
-        total += len(shared)
-        example = min(shared, key=lambda concrete: a.objects[template][concrete])
-        if len(rows) < _MAX_ROWS:
-            rows.append(
-                {
-                    "endpoint": template,
-                    "objects": len(shared),
-                    "example_entry_a": a.objects[template][example],
-                    "example_entry_b": b.objects[template][example],
-                }
-            )
-    return rows, total
+def _headers(fields: dict[str, Any], *, without: tuple[str, ...] = ()) -> list[str]:
+    items = fields.get("headers")
+    return [
+        f"{item.get('name')}: {item.get('value')}"
+        for item in (items if isinstance(items, list) else [])
+        if isinstance(item, dict) and str(item.get("name")).lower() not in without
+    ]
 
 
-def _blob(fields: dict[str, Any], *keys: str) -> str:
-    """The lower-cased text of the named parts of a request/response, bounded."""
-    out: list[str] = []
-    for key in keys:
-        value = fields.get(key)
-        if isinstance(value, str):
-            out.append(value)
-        elif isinstance(value, dict):  # postData / content
-            text = value.get("text")
-            if isinstance(text, str):
-                if value.get("encoding") == "base64":
-                    try:
-                        text = base64.b64decode(text, validate=True).decode("utf-8", "replace")
-                    except ValueError:
-                        pass
-                out.append(text[:_MAX_SCAN])
-        elif isinstance(value, list):  # headers
-            out += [f"{h.get('name')}:{h.get('value')}" for h in value if isinstance(h, dict)]
-    return "\n".join(out)[:_MAX_SCAN].lower()
+def _sent(item: _Request) -> str:
+    parts = [item.request["url"]]
+    data = item.request.get("postData")
+    if isinstance(data, dict):
+        parts.append(str(data.get("text") or ""))
+        params = data.get("params")
+        for param in params if isinstance(params, list) else []:
+            if isinstance(param, dict):
+                parts.append(f"{param.get('name')}={param.get('value')}")
+    # The browser adds the address of the page before. Nobody asked for anything with it.
+    return "\n".join(parts + _headers(item.request, without=("referer",)))
 
 
-def _marker_findings(session: _Profile, markers: list[str], mine: str, theirs: str) -> list[dict[str, Any]]:
-    """Where ``session`` carries one of ``markers`` — the *other* account's private strings.
-    A marker in a response is the other account's data arriving; in a request only, the
-    session merely referenced it (what a tester does on purpose when probing)."""
+def _received(item: _Request) -> tuple[str, bool]:
+    """What came back, and whether a marker in it could have been seen."""
+    response = item.response
+    content = response.get("content")
+    content = content if isinstance(content, dict) else {}
+    text, size, encoding = content.get("text"), content.get("size"), content.get("encoding")
+    mime = str(content.get("mimeType") or "").lower()
+    readable = True
+    if isinstance(text, str) and text:
+        if encoding == "base64":
+            try:
+                raw = base64.b64decode("".join(text.split()), validate=True)
+                text = raw.decode("utf-8", "replace")
+                raw.decode("utf-8")
+            except ValueError:
+                readable = False
+        elif encoding:
+            readable = False
+    else:
+        empty = size == 0 or (text == "" and size is None)
+        bodyless = item.method == "HEAD" or item.status < 200 or 300 <= item.status < 400
+        readable = empty or bodyless or item.status in (204, 205)
+        text = ""
+    parts = [text, str(response.get("statusText") or ""), str(response.get("redirectURL") or "")]
+    return "\n".join(parts + _headers(response)), readable or mime.startswith(_MEDIA)
+
+
+def _search(
+    name: str, session: _Session, own: _Markers, other: _Markers
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Look for the other account's markers in one session, and for the account's own: if
+    those are nowhere in its own recording, the marker files are wrong or swapped."""
+    counts: Counter[str] = Counter()
     findings: list[dict[str, Any]] = []
+    own_seen = False
     for item in session.requests:
-        response = _blob(item.response, "content", "headers", "statusText")
-        request = _blob(item.request, "url", "postData", "headers")
-        hit_response = [i for i, marker in enumerate(markers, 1) if marker in response]
-        hit_request = [i for i, marker in enumerate(markers, 1) if marker in request]
-        if not hit_response and not hit_request:
+        if item.method == "OPTIONS":
             continue
-        received = bool(hit_response)
+        sent, (received, readable) = _sent(item), _received(item)
+        if own and not own_seen:
+            own_seen = bool(own.found(sent) or own.found(received))
+        if not other:
+            continue
+        counts["unread"] += not readable
+        asked = other.found(sent)
+        # A page that only repeats what this request typed has not given anything away.
+        arrived = other.found(received) - asked
+        if arrived:
+            kind, severity = "received", "high"
+        elif asked and item.answered:
+            kind, severity = "answered", "medium"
+        elif asked:
+            kind, severity = "refused", "info"
+        else:
+            continue
+        counts[kind] += 1
         findings.append(
             {
-                "direction": f"{mine} received {theirs}'s data" if received else f"{mine}'s session referenced {theirs}",
-                "severity": "high" if received else "info",
-                "where": "response" if received else "request",
-                "endpoint": item.template,
+                "session": name,
+                "kind": kind,
+                "severity": severity,
+                "endpoint": item.endpoint,
                 "status": item.status,
                 "entry": item.n,
-                "markers": [f"{theirs}#{i}" for i in (hit_response or hit_request)][:8],
+                "markers": sorted(arrived or asked),
             }
         )
-        if len(findings) >= _MAX_ROWS:
-            break
-    return findings
+    result = {
+        "own_markers_seen": own_seen if own else None,
+        "searched": bool(other),
+        **{kind: counts[kind] if other else None for kind in ("received", "answered", "refused")},
+        "bodies_not_readable": counts["unread"] if other else None,
+    }
+    return result, findings
+
+
+def _notes(accounts: dict[str, dict[str, Any]]) -> list[str]:
+    notes = [
+        "The cross-account check compares two recordings only. It cannot prove that access "
+        "control is broken: a shared object may be public. Confirm each finding by hand."
+    ]
+    if not any(account["searched"] for account in accounts.values()):
+        notes.append(
+            "Without --markers-a and --markers-b only shared object ids are compared. Give each "
+            "account's own identifiers to catch one account receiving the other's data."
+        )
+        return notes
+    if any(account["received"] for account in accounts.values()):
+        notes.append(
+            "One account's session received the other account's marker without sending it. This "
+            "is the strongest sign of cross-account exposure. Check those entries first."
+        )
+    for name, other in (("a", "b"), ("b", "a")):
+        account = accounts[name]
+        if not account["searched"]:
+            notes.append(
+                f"Account {name.upper()}'s session was not searched: account {other.upper()}'s "
+                f"markers (--markers-{other}) were not supplied."
+            )
+        if account["own_markers_seen"] is False:
+            notes.append(
+                f"None of account {name.upper()}'s markers appear in its own recording. Check "
+                "their spelling and that the two marker files or recordings are not swapped. "
+                "Until then the marker results mean nothing."
+            )
+        if account["bodies_not_readable"]:
+            notes.append(
+                f"Account {name.upper()}: {account['bodies_not_readable']} response(s) have no "
+                "readable body in the recording, so a marker there would be missed. Export the "
+                "HAR with content."
+            )
+    return notes
 
 
 def compare_access(
@@ -229,30 +451,36 @@ def compare_access(
     markers_b: list[str] | None = None,
 ) -> dict[str, Any]:
     """Compare account A's and account B's recordings. ``markers_a`` / ``markers_b`` are each
-    account's *own* private strings; the report names only where the other account's markers
-    turned up, never the strings themselves."""
-    a, b = _profile(har_a, "account A"), _profile(har_b, "account B")
-    shared_rows, shared_total = _shared_objects(a, b)
-    findings: list[dict[str, Any]] = []
-    if markers_b:  # B's own strings, looked for in A's session
-        findings += _marker_findings(a, markers_b, "Account A", "account B")
-    if markers_a:
-        findings += _marker_findings(b, markers_a, "Account B", "account A")
-    findings.sort(key=lambda f: (f["severity"] != "high", f["entry"]))
-    leaks = sum(1 for f in findings if f["severity"] == "high")
+    account's *own* private strings. The report refers to them by position, never by value."""
+    entries_a, entries_b = _entries(har_a, "account A"), _entries(har_b, "account B")
+    if entries_a and entries_a == entries_b:
+        raise InputError("Both HAR files hold the same recording. Record each account separately.")
+    own_a, own_b = _Markers(markers_a or []), _Markers(markers_b or [])
+    if own_a.overlaps(own_b) or own_b.overlaps(own_a):
+        raise InputError(
+            "A marker of one account also matches a marker of the other. List only strings "
+            "that belong to a single account."
+        )
+    known = [own_a, own_b]
+    a, b = _session(entries_a, "account A", known), _session(entries_b, "account B", known)
+    shared, shared_total = _shared_objects(a, b)
+    in_a, findings_a = _search("a", a, own_a, own_b)
+    in_b, findings_b = _search("b", b, own_b, own_a)
+    order = {"high": 0, "medium": 1, "info": 2}
+    findings = sorted(
+        findings_a + findings_b, key=lambda row: (order[row["severity"]], row["entry"])
+    )
+    accounts = {
+        name: {"requests": len(session.requests), "endpoints": len(session.endpoints), **result}
+        for name, session, result in (("a", a, in_a), ("b", b, in_b))
+    }
     return {
-        "accounts": {
-            "a": {"entries": len(a.requests), "endpoints": len(a.endpoints)},
-            "b": {"entries": len(b.requests), "endpoints": len(b.endpoints)},
-        },
+        "accounts": accounts,
         "shared_endpoints": len(a.endpoints & b.endpoints),
         "shared_object_count": shared_total,
-        "shared_objects": shared_rows,
-        "markers_supplied": bool(markers_a or markers_b),
-        "leaked_to_other_account": leaks,
+        "shared_object_endpoints": len(shared),
+        "shared_objects": shared[:_MAX_ROWS],
+        "marker_finding_count": len(findings),
         "marker_findings": findings[:_MAX_ROWS],
-        "status_counts": {
-            "a": dict(Counter(str(r.status) for r in a.requests)),
-            "b": dict(Counter(str(r.status) for r in b.requests)),
-        },
+        "notes": _notes(accounts),
     }

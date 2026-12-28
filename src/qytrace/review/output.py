@@ -52,6 +52,65 @@ def _path(chain: list[dict[str, Any]]) -> list[Row]:
     ]
 
 
+_MARKER_FINDINGS = {
+    "received": "{0} received {1}'s data",
+    "answered": "{0} asked for {1}'s data and got a success",
+    "refused": "{0} asked for {1}'s data, no success",
+}
+
+
+def _access_sections(access: dict[str, Any]) -> Iterator[Section]:
+    rows: list[Row] = []
+    for name, other in (("a", "B"), ("b", "A")):
+        account = access["accounts"][name]
+        rows.append(
+            (
+                f"Account {name.upper()}",
+                f"{account['requests']} request(s), {account['endpoints']} endpoint(s)",
+            )
+        )
+        rows.append(
+            (
+                f"{other}'s markers in {name.upper()}'s session",
+                f"{account['received']} received; {account['answered'] + account['refused']} "
+                f"requested, {account['answered']} of them with success"
+                if account["searched"]
+                else f"Not checked (no --markers-{other.lower()})",
+            )
+        )
+    rows.append(("Shared endpoints", str(access["shared_endpoints"])))
+    rows.append(("Objects both accounts got", str(access["shared_object_count"])))
+    yield "Cross-account access (IDOR)", rows
+    if shared := access["shared_objects"]:
+        yield (
+            f"Objects both accounts got · {len(shared)} of {access['shared_object_endpoints']} "
+            "endpoint(s) · verify each",
+            [
+                (
+                    f"Entry {row['example_entry_a']} of A, {row['example_entry_b']} of B",
+                    f"{row['endpoint']} · {row['objects']} object(s)",
+                )
+                for row in shared
+            ],
+        )
+    if found := access["marker_findings"]:
+        yield (
+            f"Markers of the other account · {len(found)} of {access['marker_finding_count']}",
+            [_marker_row(row) for row in found],
+        )
+
+
+def _marker_row(row: dict[str, Any]) -> Row:
+    mine, theirs = ("A", "B") if row["session"] == "a" else ("B", "A")
+    numbers = ", ".join(f"#{n}" for n in row["markers"][:8])
+    more = f" and {len(row['markers']) - 8} more" if len(row["markers"]) > 8 else ""
+    return (
+        f"{row['severity'].upper()} · entry {row['entry']} of {mine}",
+        f"{_MARKER_FINDINGS[row['kind']].format(mine, theirs)} · {row['endpoint']} · "
+        f"HTTP {row['status']} · {theirs}'s marker {numbers}{more}",
+    )
+
+
 def sections(report: dict[str, Any]) -> Iterator[Section]:
     if cert := report.get("certificate"):
         rows: list[Row] = [
@@ -161,42 +220,7 @@ def sections(report: dict[str, Any]) -> Iterator[Section]:
             ],
         )
     if access := report.get("access"):
-        a, b = access["accounts"]["a"], access["accounts"]["b"]
-        yield (
-            "Cross-account access (IDOR)",
-            [
-                ("Account A", f"{a['entries']} request(s), {a['endpoints']} endpoint(s)"),
-                ("Account B", f"{b['entries']} request(s), {b['endpoints']} endpoint(s)"),
-                ("Shared endpoints", str(access["shared_endpoints"])),
-                ("Same object, both got 2xx", str(access["shared_object_count"])),
-                ("Other account's data received", str(access["leaked_to_other_account"])
-                    if access["markers_supplied"] else "no markers supplied"),
-            ],
-        )
-        if access["shared_objects"]:
-            yield (
-                "Objects both accounts reached · verify each",
-                [
-                    (
-                        row["endpoint"],
-                        f"{row['objects']} shared object(s) — e.g. A entry {row['example_entry_a']}, "
-                        f"B entry {row['example_entry_b']}",
-                    )
-                    for row in access["shared_objects"]
-                ],
-            )
-        if access["marker_findings"]:
-            yield (
-                "Markers of the other account · first 50",
-                [
-                    (
-                        f"Entry {row['entry']} · {row['direction']}",
-                        f"{row['endpoint']} · HTTP {row['status']} · in the {row['where']} "
-                        f"({', '.join(row['markers'])})",
-                    )
-                    for row in access["marker_findings"]
-                ],
-            )
+        yield from _access_sections(access)
     if report.get("comparison"):
         yield "Compared with previous review", list(report["comparison"].items())
 
@@ -215,9 +239,10 @@ def summary(report: dict[str, Any]) -> list[Row]:
     if contract := report.get("contract"):
         items.append(("Contract mismatches", str(contract["mismatches"])))
     if access := report.get("access"):
-        items.append(("Same object, both accounts", str(access["shared_object_count"])))
-        if access["markers_supplied"]:
-            items.append(("Data received from other account", str(access["leaked_to_other_account"])))
+        items.append(("Objects both accounts got", str(access["shared_object_count"])))
+        received = [account["received"] for account in access["accounts"].values()]
+        if any(count is not None for count in received):
+            items.append(("Other account's data", str(sum(count or 0 for count in received))))
     return items
 
 

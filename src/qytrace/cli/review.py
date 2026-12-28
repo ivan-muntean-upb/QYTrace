@@ -74,15 +74,18 @@ def review_cmd(
     ] = False,
     access: Annotated[
         Path | None,
-        typer.Option("--access", help="A second account's HAR, compared against --har for cross-account (IDOR) access."),
+        typer.Option("--access", help="A second account's HAR, compared with --har (IDOR check)."),
     ] = None,
     markers_a: Annotated[
         Path | None,
-        typer.Option("--markers-a", help="JSON {\"markers\": [...]} of account A's OWN ids (e-mail, user id); values stay out of the report."),
+        typer.Option(
+            "--markers-a",
+            help='JSON {"markers": [...]}: strings only account A (--har) should see.',
+        ),
     ] = None,
     markers_b: Annotated[
         Path | None,
-        typer.Option("--markers-b", help="The same for account B (requires --access)."),
+        typer.Option("--markers-b", help="The same for account B (--access)."),
     ] = None,
     compare: Annotated[Path | None, typer.Option(help="Previously saved review.json.")] = None,
     output: Annotated[

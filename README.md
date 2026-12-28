@@ -90,20 +90,18 @@ The certificate check reads a file. It does not connect to the host, test the li
 
 ### Compare two accounts (IDOR)
 
-Register two ordinary accounts on a site you are allowed to test, record each one's session as a separate HAR, and compare them. QYTrace reports resources that returned success to **both** accounts, and — if you list each account's own identifiers — where one account's session actually received the other's data. It sends no request and replays nothing.
+Register two ordinary accounts on a site you are allowed to test, record each one's session as a separate HAR, and compare them. QYTrace reports objects that answered **both** accounts. If you list strings that only one account should see, it also reports where the other account received them. It sends no request.
 
 ```sh
 ./qytrace review --har ../private/alice.har --access ../private/bob.har \
   --markers-a ../private/alice-ids.json --markers-b ../private/bob-ids.json --save ../private/idor
 ```
 
-A marker file lists that account's **own** private strings, which the report never prints:
-
 ```json
-{ "markers": ["bob@uni.example", "bob-user-id-5000", "a-note-only-bob-should-see"] }
+{ "markers": ["bob@uni.example", "user-5000", "a-note-only-bob-should-see"] }
 ```
 
-The report names only the method, the endpoint with ids blanked to `{id}`, status codes, HAR entry numbers and counts — never an id, a marker or a body. A shared object may still be a public resource, so confirm each finding by hand. See [Local review](docs/offline-review.md#compare-two-accounts-idor) for the details.
+The report shows methods, hosts and paths with ids blanked, never a marker or a body. A shared object may be public, so confirm each finding by hand. See [Compare two accounts](docs/offline-review.md#compare-two-accounts-idor).
 
 ### Use review in CI
 
@@ -253,7 +251,7 @@ The launcher uses its own project directory. `QYTRACE_ROOT_DIR` selects another 
 | `reports/`, `logs/` | Saved tool runs and application logs |
 | `pipelines/`, `plugins.yaml`, `triage.yaml` | Workflow definitions, optional plugin settings and finding rules |
 
-HAR files may contain cookies, tokens and personal data. Keep recordings, credentials and generated reports private. Review exported files before sharing them. Local review omits raw URLs, headers and bodies — the cross-account check omits ids and markers too — but certificate identifiers can still identify a system.
+HAR files may contain cookies, tokens and personal data. Keep recordings, credentials and generated reports private. Review exported files before sharing them. Local review omits raw URLs, headers and bodies, but certificate identifiers can still identify a system. The cross-account check names hosts and paths, with ids and markers blanked.
 
 ## Development
 
