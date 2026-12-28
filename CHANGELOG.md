@@ -26,11 +26,20 @@ the section gets a number and a date, and a GitHub release publishes it to PyPI.
   redirect location, content type; nuclei — extracted results, matcher name, protocol,
   IP, the curl command; nmap — CPE, extra info, OS type, TLS tunnel, IP; ffuf — the word,
   words/lines, content type; gitleaks — line, author, date, fingerprint.
+- On macOS `qytrace init` installs nmap with `brew install nmap` when it is missing
+  and Homebrew is there.
+- A local tool that Homebrew installed shows `Homebrew` as its source, not `local`, and
+  its version, also in reports.
 
 ### Fixed
 
-- `qytrace init` could not install RustScan on macOS and on Linux x64: those
-  releases are a zip around a `tar.gz`, and only the outer layer was unpacked.
+- RustScan did not install on macOS or x64 Linux ("Expected program not found after
+  extraction"). Its release zip holds a `tar.gz` with the binary and only the outer
+  layer was unpacked. When a package has no program but exactly one inner archive, that
+  one is now unpacked too, under the same path and size checks.
+- On macOS a tool installed with Homebrew or MacPorts was reported missing when
+  their directory was not in `PATH`, as under cron (`qytrace schedule`) or in an app
+  started from the Dock. These directories are now searched after `PATH`.
 - gowitness took screenshots, but their records were dropped, so they were missing from
   the results and the report: gowitness 3 prints only URLs to stdout. The details now
   come from its JSONL file. A page whose capture failed is reported as a warning.

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import shutil
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
@@ -15,7 +14,7 @@ from rich.table import Table
 from rich.text import Text
 
 from qytrace import motion, threatintel, vt
-from qytrace.cli.common import _tool_states, _tool_version
+from qytrace.cli.common import _tool_source, _tool_states, _tool_version
 from qytrace.config import Settings
 from qytrace.core.events import (
     MailSummary,
@@ -38,7 +37,7 @@ from qytrace.hud import (
     join,
 )
 from qytrace.logging import console
-from qytrace.manager import ToolManager
+from qytrace.manager import ToolManager, find_in_path
 from qytrace.manager.plugins import PluginSet, State
 from qytrace.pipeline.engine import (
     NodeResult,
@@ -476,7 +475,7 @@ def _tool_rows(manager: ToolManager, tools_dir: Path, states: list[str] | None =
             name,
             _tool_version(manager, name),
             state,
-            manager.spec(name).repo or "local",
+            _tool_source(manager, name),
             (manager.plugins.origin(name) if manager.plugins is not None else None) or "built-in",
         )
         for name, state in zip(names, states, strict=True)
@@ -592,7 +591,7 @@ def _status_view(
     deps.add_column("dependency", style="tool", no_wrap=True)
     deps.add_column("state", no_wrap=True)
     deps.add_column("detail", ratio=1)
-    deps.add_row(*_dep_row("nmap", shutil.which("nmap"), "rustscan (service/version detection)"))
+    deps.add_row(*_dep_row("nmap", find_in_path("nmap"), "rustscan (service/version detection)"))
     deps.add_row(*_dep_row("chrome/chromium", chrome, "gowitness (screenshots)"))
 
     def flag(value: bool, off: str = "off") -> Text:

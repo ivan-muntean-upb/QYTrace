@@ -164,7 +164,15 @@ def _checked_session(session: str) -> str:
 
 
 def _tool_version(manager: ToolManager, name: str) -> str:
-    return str((manager.install_state(name) or {}).get("version", ""))
+    return manager.installed_version(name) or ""
+
+
+def _tool_source(manager: ToolManager, name: str) -> str:
+    """Where ``name`` comes from: its repository, Homebrew, or ``local``."""
+    spec = manager.spec(name)
+    if not spec.is_local:
+        return spec.repo
+    return "Homebrew" if manager.fetchable(name) or manager.installed_version(name) else "local"
 
 
 def _tool_states(manager: ToolManager, tools_dir: Path) -> list[str]:

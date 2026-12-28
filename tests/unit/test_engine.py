@@ -683,7 +683,7 @@ class TestBuildToolDependencyCheck:
         binary.write_text("#!/usr/bin/env bash\n", encoding="utf-8")
         binary.chmod(0o755)
 
-        monkeypatch.setattr("qytrace.pipeline.engine.shutil.which", lambda _dep: None)
+        monkeypatch.setattr("shutil.which", lambda *_args, **_kwargs: None)
         with caplog.at_level("WARNING", logger="qytrace.engine"):
             adapter = engine.build_tool("rustscan")
 
@@ -705,7 +705,7 @@ class TestBuildToolDependencyCheck:
         binary.write_text("#!/usr/bin/env bash\n", encoding="utf-8")
         binary.chmod(0o755)
 
-        monkeypatch.setattr("qytrace.pipeline.engine.shutil.which", lambda _dep: "/usr/bin/nmap")
+        monkeypatch.setattr("shutil.which", lambda *_args, **_kwargs: "/usr/bin/nmap")
         with caplog.at_level("WARNING", logger="qytrace.engine"):
             engine.build_tool("rustscan")
 

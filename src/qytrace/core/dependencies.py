@@ -14,7 +14,7 @@ from pathlib import Path
 
 from qytrace.core.workspace import binary_on_disk
 from qytrace.exceptions import QYTraceError
-from qytrace.manager import ToolManager
+from qytrace.manager import ToolManager, find_in_path
 from qytrace.manager.diagnostics import last_failure
 from qytrace.tools.gowitness import _find_chrome
 
@@ -103,7 +103,10 @@ def _registered(manager: ToolManager, name: str, used_by: tuple[str, ...]) -> De
         state, reason = "blocked", "File cannot be read"
 
     version = ""
-    if not spec.is_local:
+    if spec.is_local:
+        version = manager.installed_version(name) or ""
+        source = "Homebrew" if version else source
+    else:
         receipt = manager.install_state(name)
         if receipt is None:
             if (root / f".{name}.install.json").exists():
@@ -201,7 +204,7 @@ def system_dependencies(manager: ToolManager) -> tuple[Dependency, ...]:
         _system("uv", _uv_location(), ("Environment setup",)),
     ]
     for dep in sorted(used_by.keys() - set(names)):
-        system.append(_system(dep, shutil.which(dep), used_by[dep]))
+        system.append(_system(dep, find_in_path(dep), used_by[dep]))
     if "gowitness" in names:
         try:
             chrome = _find_chrome(manager.settings.tools_dir)

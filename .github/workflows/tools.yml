@@ -63,12 +63,13 @@ jobs:
           export PATH="$HOME/.local/bin:$PATH"
           uv run --no-sync python -m qytrace init gowitness --force
 
-      - name: Install nmap, the one tool QYTrace leaves to the user
+      # On macOS `init` has already asked Homebrew for it.
+      - name: Install nmap, which QYTrace leaves to the user here
+        if: runner.os != 'macOS'
         shell: bash
         run: |
           case "$RUNNER_OS" in
             Linux) sudo apt-get update -q && sudo apt-get install -y -q nmap ;;
-            macOS) brew install nmap ;;
             Windows) choco install nmap -y --no-progress && echo "C:\Program Files (x86)\Nmap" >> "$GITHUB_PATH" ;;
           esac
 

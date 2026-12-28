@@ -53,16 +53,17 @@ def _ensure_tools() -> None:
         missing = [
             name
             for name in manager.registry.names()
-            if not manager.is_installed(name) and not manager.spec(name).is_local
+            if not manager.is_installed(name) and manager.fetchable(name)
         ]
         if not missing:
             return
         console.print(f"[info]Preparing {len(missing)} tool(s) automatically...[/info]")
         for name in missing:
-            console.print(f"[info]fetching[/info] {name} ({manager.spec(name).repo}) ...")
+            source = manager.spec(name).repo or "Homebrew"
+            console.print(f"[info]fetching[/info] {name} ({source}) ...")
             try:
                 with motion.Activity(console, f"Fetching {name}", animate=settings.animations,
-                                     detail=manager.spec(name).repo):
+                                     detail=source):
                     result = manager.install(name)
             except (QYTraceError, OSError) as exc:
                 record_result(settings.cache_dir, name, exc)
@@ -105,6 +106,8 @@ def init_cmd(
     portable Chromium (Chrome for Testing) is downloaded too, so the screenshot
     stage works without a system browser. Skip it with ``--no-chromium``.
 
+    On macOS nmap is installed too, with Homebrew, unless one is already there.
+
     ``-v/--verbose`` traces each release resolution, download and extraction.
     """
     settings, manager = _bootstrap(verbose=verbose)
@@ -116,13 +119,15 @@ def init_cmd(
 
     _require_known(tools or [], manager)
     requested = tools or manager.registry.names()
-    # A local tool (source: local) is the user's to install — never downloaded.
-    for name in [n for n in requested if manager.spec(n).is_local]:
-        console.print(
-            f"[muted]{name} is a local tool — install it with your package manager "
-            "(apt/brew/winget); skipping.[/muted]"
-        )
-    targets = [n for n in requested if not manager.spec(n).is_local]
+    # A local tool (source: local) is the user's to install, unless Homebrew has a
+    # formula of it for this platform and PATH has no copy.
+    for name in [n for n in requested if manager.spec(n).is_local and not manager.fetchable(n)]:
+        if manager.is_installed(name):
+            note = f"{name} is a local tool, found at {manager.binary_path(name)}"
+        else:
+            note = f"{name} is a local tool — install it with your package manager (apt/brew/winget)"
+        console.print(f"[muted]{escape(note)}; skipping.[/muted]")
+    targets = [n for n in requested if manager.fetchable(n)]
     lock_existed = manager.lock_path.exists()
     locked_tags = _locked_tags(manager)
     console.print(
@@ -139,8 +144,8 @@ def init_cmd(
         with Live(progress, console=console, refresh_per_second=_live_fps(settings), transient=False) as live:
             for name in targets:
                 spec = manager.spec(name)
-                wanted = locked_tags.get(name, "not locked yet")
-                progress.update(f"[info]checking[/info] {name} ({spec.repo}, {wanted}) ...")
+                wanted = "latest" if spec.is_local else locked_tags.get(name, "not locked yet")
+                progress.update(f"[info]checking[/info] {name} ({spec.repo or 'Homebrew'}, {wanted}) ...")
                 try:
                     result = manager.install(name, force=force)
                 except (QYTraceError, OSError) as exc:

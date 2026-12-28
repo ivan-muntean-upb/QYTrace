@@ -135,60 +135,6 @@ class TestArchiveBombs:
             _install(installer, _spec(archive="tar"), archive, "subfinder_1.0.0_linux_amd64.tar.gz")
 
 
-def _targz_bytes(members: dict[str, bytes]) -> bytes:
-    buffer = io.BytesIO()
-    with tarfile.open(fileobj=buffer, mode="w:gz") as tf:
-        for name, data in members.items():
-            info = tarfile.TarInfo(name)
-            info.size = len(data)
-            tf.addfile(info, io.BytesIO(data))
-    return buffer.getvalue()
-
-
-class TestWrappedPackage:
-    """RustScan 2.4.1 ships its Linux x64 and macOS builds as a zip around a tar.gz."""
-
-    SCRIPT = b"#!/bin/sh\necho ok\n"
-
-    def _install(self, tmp_path: Path, archive: bytes, **kwargs: int) -> InstallResult:
-        spec = _spec("rustscan", repo="RustScan/RustScan", binary="rustscan", archive="auto")
-        installer = _installer(tmp_path, _FakeClient(archive), Mapping("darwin", "arm64"), **kwargs)
-        return _install(installer, spec, archive, "aarch64-macos-rustscan.tar.gz.zip")
-
-    @pytest.mark.parametrize("member", ["rustscan", "target/release/rustscan", "pkg.tar.gz"])
-    def test_the_inner_package_is_unpacked(self, tmp_path: Path, member: str) -> None:
-        members = {"rustscan": self.SCRIPT, member: self.SCRIPT}
-        result = self._install(tmp_path, _zip_bytes({"pkg.tar.gz": _targz_bytes(members)}))
-
-        assert result.binary.name == "rustscan" and result.binary.read_bytes() == self.SCRIPT
-        assert os.name == "nt" or result.binary.stat().st_mode & stat.S_IXUSR
-        left = {path.name for path in (tmp_path / "tools_bin" / "rustscan").rglob("*") if path.is_file()}
-        assert left == {Path(name).name for name in members}  # the inner archive is gone
-
-    def test_an_inner_member_cannot_escape(self, tmp_path: Path) -> None:
-        archive = _zip_bytes({"pkg.tar.gz": _targz_bytes({"../../evil": b"x", "rustscan": self.SCRIPT})})
-        with pytest.raises(ArchiveSafetyError):
-            self._install(tmp_path, archive)
-        assert not list(tmp_path.rglob("evil"))
-
-    def test_the_size_limit_covers_the_inner_package(self, tmp_path: Path) -> None:
-        archive = _zip_bytes({"pkg.tar.gz": _targz_bytes({"rustscan": b"A" * 100_000})})
-        with pytest.raises(DownloadError, match="limit"):
-            self._install(tmp_path, archive, max_archive_size=50_000)
-
-    @pytest.mark.parametrize("layers", ["two-packages", "too-deep", "corrupt"])
-    def test_what_is_not_one_wrapped_package_is_refused(self, tmp_path: Path, layers: str) -> None:
-        package = _targz_bytes({"rustscan": self.SCRIPT})
-        members = {
-            "two-packages": {"a.tar.gz": package, "b.tar.gz": package},
-            "too-deep": {"a.tar.gz": _targz_bytes({"b.tar.gz": package})},
-            "corrupt": {"a.tar.gz": package[: len(package) // 2]},
-        }[layers]
-        with pytest.raises(QYTraceError):
-            self._install(tmp_path, _zip_bytes(members))
-        assert not list((tmp_path / "tools_bin").iterdir())
-
-
 class TestDebugDiagnostics:
     @pytest.mark.parametrize("nested", [False, True], ids=["ordinary-zip", "zip-with-inner-archive"])
     def test_missing_executable_after_extraction(self, tmp_path: Path, nested: bool) -> None:
@@ -406,6 +352,111 @@ class TestInstall:
 
         assert result.version == "2.5.2"
         assert result.binary.read_bytes() == payload
+
+
+class TestNestedArchive:
+    """RustScan's macOS and x64 Linux assets are a tar.gz inside a zip."""
+
+    _BINARY = b"#!/bin/sh\necho rustscan\n"
+
+    @staticmethod
+    def _tar_gz(members: dict[str, bytes]) -> bytes:
+        buffer = io.BytesIO()
+        with tarfile.open(fileobj=buffer, mode="w:gz") as tf:
+            for name, data in members.items():
+                info = tarfile.TarInfo(name)
+                info.size, info.mode = len(data), 0o755
+                tf.addfile(info, io.BytesIO(data))
+        return buffer.getvalue()
+
+    @pytest.mark.parametrize(
+        ("platform", "asset", "inner"),
+        [
+            (Mapping("darwin", "arm64"), "aarch64-macos-rustscan.tar.gz.zip", "aarch64-macos-rustscan.tar.gz"),
+            (Mapping("darwin", "amd64"), "x86_64-macos-rustscan.tar.gz.zip", "x86_64-macos-rustscan.tar.gz"),
+            (Mapping("linux", "amd64"), "x86_64-linux-rustscan.tar.gz.1.zip", "x86_64-linux-rustscan.tar.gz"),
+        ],
+        ids=lambda value: value.label if isinstance(value, Mapping) else "",
+    )
+    def test_the_binary_is_unpacked_from_both_layers(
+        self, tmp_path: Path, platform: Mapping, asset: str, inner: str
+    ) -> None:
+        archive = _zip_bytes({inner: self._tar_gz({"rustscan": self._BINARY})})
+        installer = _installer(tmp_path, _FakeClient(archive), platform)
+
+        result = _install(installer, _spec("rustscan", archive="auto", binary="rustscan"), archive, asset)
+
+        assert result.binary.read_bytes() == self._BINARY
+        assert os.name == "nt" or os.access(result.binary, os.X_OK)
+        assert [path.name for path in (installer.tools_dir / "rustscan").iterdir()] == ["rustscan"]
+
+    def test_an_archive_beside_the_binary_is_left_packed(self, tmp_path: Path) -> None:
+        data = self._tar_gz({"subfinder": b"not the tool"})
+        archive = _zip_bytes({"subfinder": self._BINARY, "templates.tar.gz": data})
+        installer = _installer(tmp_path, _FakeClient(archive))
+
+        result = _install(installer, _spec(), archive, _SUBFINDER_ZIP)
+
+        assert result.binary.read_bytes() == self._BINARY
+        assert (installer.tools_dir / "subfinder" / "templates.tar.gz").read_bytes() == data
+
+    @pytest.mark.parametrize(
+        ("members", "limit", "error", "message"),
+        [
+            ({"../../evil": b"x"}, 1024 * 1024, ArchiveSafetyError, "escapes"),
+            ({"rustscan": b"\0" * 300_000}, 100_000, DownloadError, "would extract to"),
+        ],
+        ids=["path escape", "decompression bomb"],
+    )
+    def test_the_inner_archive_is_held_to_the_same_checks(
+        self, tmp_path: Path, members: dict[str, bytes], limit: int, error: type[Exception], message: str
+    ) -> None:
+        archive = _zip_bytes({"x86_64-macos-rustscan.tar.gz": self._tar_gz(members)})
+        installer = _installer(tmp_path, _FakeClient(archive), Mapping("darwin", "amd64"), max_archive_size=limit)
+
+        with pytest.raises(error, match=message):
+            _install(
+                installer,
+                _spec("rustscan", archive="auto", binary="rustscan"),
+                archive,
+                "x86_64-macos-rustscan.tar.gz.zip",
+            )
+
+        assert list(installer.tools_dir.iterdir()) == []
+        assert not (tmp_path / "evil").exists()
+
+
+class TestWrappedPackage:
+    """RustScan 2.4.1 ships its Linux x64 and macOS builds as a zip around a tar.gz."""
+
+    SCRIPT = b"#!/bin/sh\necho ok\n"
+
+    def _install(self, tmp_path: Path, archive: bytes, **kwargs: int) -> InstallResult:
+        spec = _spec("rustscan", repo="RustScan/RustScan", binary="rustscan", archive="auto")
+        installer = _installer(tmp_path, _FakeClient(archive), Mapping("darwin", "arm64"), **kwargs)
+        return _install(installer, spec, archive, "aarch64-macos-rustscan.tar.gz.zip")
+
+    @pytest.mark.parametrize("member", ["rustscan", "target/release/rustscan", "pkg.tar.gz"])
+    def test_the_inner_package_is_unpacked(self, tmp_path: Path, member: str) -> None:
+        members = {"rustscan": self.SCRIPT, member: self.SCRIPT}
+        result = self._install(tmp_path, _zip_bytes({"pkg.tar.gz": TestNestedArchive._tar_gz(members)}))
+
+        assert result.binary.name == "rustscan" and result.binary.read_bytes() == self.SCRIPT
+        assert os.name == "nt" or result.binary.stat().st_mode & stat.S_IXUSR
+        left = {path.name for path in (tmp_path / "tools_bin" / "rustscan").rglob("*") if path.is_file()}
+        assert left == {Path(name).name for name in members}  # the inner archive is gone
+
+    @pytest.mark.parametrize("layers", ["two-packages", "too-deep", "corrupt"])
+    def test_what_is_not_one_wrapped_package_is_refused(self, tmp_path: Path, layers: str) -> None:
+        package = TestNestedArchive._tar_gz({"rustscan": self.SCRIPT})
+        members = {
+            "two-packages": {"a.tar.gz": package, "b.tar.gz": package},
+            "too-deep": {"a.tar.gz": TestNestedArchive._tar_gz({"b.tar.gz": package})},
+            "corrupt": {"a.tar.gz": package[: len(package) // 2]},
+        }[layers]
+        with pytest.raises(QYTraceError):
+            self._install(tmp_path, _zip_bytes(members))
+        assert not list((tmp_path / "tools_bin").iterdir())
 
 
 class TestInstallLocked:

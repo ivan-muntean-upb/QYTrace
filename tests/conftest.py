@@ -52,6 +52,16 @@ def _offline_dns(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(takeover, "doh", no_dns)
 
 
+@pytest.fixture(autouse=True)
+def _no_homebrew(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Never see, or run, the Homebrew of the Mac the tests run on.
+
+    A test that wants one hands the manager a fake ``brew``.
+    """
+    monkeypatch.setattr("qytrace.manager.verify.MAC_BIN_DIRS", ())
+    monkeypatch.setattr("qytrace.manager.find_brew", lambda: None)
+
+
 @pytest.fixture
 def prints_nothing(capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """Fail the test if the code under test writes to stdout.
