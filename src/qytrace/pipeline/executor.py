@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import collections
 import os
+import re
 import signal
 import subprocess
 from collections.abc import Awaitable, Callable, Iterable, Mapping
@@ -30,6 +31,8 @@ LOG = get_logger("executor")
 
 #: How many trailing stderr lines to keep for error reporting.
 _STDERR_KEEP = 25
+#: Terminal colours, which nuclei and others write even into a pipe.
+_COLOUR = re.compile(r"\x1b\[[0-9;]*m")
 
 #: Seconds a child gets to exit after SIGTERM before it is SIGKILLed.
 _TERM_GRACE = 3.0
@@ -307,7 +310,7 @@ async def run_stage(
                 break
             text = raw.decode("utf-8", errors="replace").rstrip("\r\n")
             if text:
-                stderr_tail.append(text)
+                stderr_tail.append(_COLOUR.sub("", text))
                 if on_stderr is not None:
                     await on_stderr(text)
 

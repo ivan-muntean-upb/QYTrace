@@ -8,19 +8,21 @@
 #   qytrace pipeline deep-recon --target example.com
 #
 # It sends far more requests than recon-to-vuln: --rate-limit keeps it gentle.
-# The format is described in ports-to-vuln.yaml; input_from may also list several stages.
+# The format is described in ports-to-vuln.yaml; input_from may also list several stages,
+# and `target` among them is the --target itself.
 description: Guessed subdomains, a crawl and old addresses from web archives, then nuclei
 nodes:
   - tool: subfinder
     stage: subdomains
   - tool: alterx
     stage: guesses
+    input_from: [target, subdomains]
     max_records: 20000
   - tool: dnsx
     stage: resolved
   - tool: httpx
     stage: live_http
-    input_from: [subdomains, resolved]
+    input_from: [target, subdomains, resolved]
   - tool: katana
     stage: pages
     input_from: live_http

@@ -17,6 +17,7 @@ it emitted before failing, and the stages that read it are skipped.
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import re
 import tempfile
@@ -28,7 +29,7 @@ from typing import Any
 from urllib.parse import parse_qsl, urlsplit
 
 from qytrace.config import Settings
-from qytrace.exceptions import ExecutionError, ToolNotFoundError
+from qytrace.exceptions import ExecutionError, ParseError, ToolNotFoundError
 from qytrace.logging import get_logger
 from qytrace.manager import ToolManager
 from qytrace.pipeline.context import (
@@ -58,6 +59,10 @@ def dependency_hint(dep: str) -> str:
     return _DEP_INSTALL_HINTS.get(dep) or f"install `{dep}` and make sure it is on PATH"
 
 
+#: Names the run's ``--target`` in ``input_from``, so no stage may be called this.
+TARGET = "target"
+
+
 @dataclass
 class Node:
     """One stage of a pipeline.
@@ -67,6 +72,8 @@ class Node:
     records. Several nodes may read the same upstream stage (e.g. nuclei, ffuf
     and gowitness all scanning httpx's live hosts), and one node may read several
     stages: ``input_from=("subdomains", "resolved")`` gives it the targets of both.
+    :data:`TARGET` among them is the run's own ``--target``: subfinder lists the names
+    under a domain, seldom the domain itself, which must be looked at all the same.
     """
 
     tool: str
@@ -174,6 +181,9 @@ def _explain(tool: str, exc: ExecutionError) -> str:
     return str(exc)
 
 
+#: nuclei ends a scan where every site kept answering at 99 or 100 percent.
+_NUCLEI_WHOLE = 95
+
 #: ffuf's progress on stderr, redrawn in place: the last one has the final numbers.
 _FFUF_PROGRESS = re.compile(r"Progress: \[\d+/(\d+)\][^\r\n]*?Errors: (\d+)")
 
@@ -194,12 +204,43 @@ def _check_answers(tool: str, target: str, progress: str) -> None:
         )
 
 
+def _check_coverage(tool: str, totals: str, records: list[ToolRecord]) -> None:
+    """Report a scan nuclei cut short: it drops a site after 30 errors and still exits 0,
+    which would read as "nothing found". Raises :class:`ExecutionError` when nothing answered."""
+    try:
+        done = int(json.loads(totals)["percent"])
+    except (ValueError, KeyError, TypeError):
+        return
+    if done == 0 and not records:
+        raise ExecutionError(f"{tool} got no answer from any target")
+    if done < _NUCLEI_WHOLE:
+        LOG.warning(
+            "%s did only %d%% of its checks, because a site stopped answering, so findings may be missing "
+            "(a rate limit can help)", tool, done,
+        )
+
+
 def _without_candidates(callback: Callable[[ToolRecord], Awaitable[None]]) -> Callable[[ToolRecord], Awaitable[None]]:
     """``callback`` for the records a pipeline found, not the ones it is still to check."""
 
     async def on_record(record: ToolRecord) -> None:
         if record.kind != CANDIDATE:
             await callback(record)
+
+    return on_record
+
+
+def _each_port_once(callback: Callable[[ToolRecord], Awaitable[None]]) -> Callable[[ToolRecord], Awaitable[None]]:
+    """``callback`` without the repeats that ``PipelineEngine._distinct_ports`` will drop."""
+    ports: set[tuple[str, str, str]] = set()
+
+    async def on_record(record: ToolRecord) -> None:
+        if record.kind == "port":
+            key = (record.tool, record.target, str(getattr(record, "protocol", "")))
+            if key in ports:
+                return
+            ports.add(key)
+        await callback(record)
 
     return on_record
 
@@ -295,7 +336,7 @@ class PipelineEngine:
         self._validate_wiring(nodes)
         shown = self._on_record
         if shown is not None:
-            self._on_record = _without_candidates(shown)
+            self._on_record = _each_port_once(_without_candidates(shown))
         try:
             with stopping_tools_on_signals():
                 return await self._run_graph(nodes, seed, extra_input)
@@ -308,7 +349,8 @@ class PipelineEngine:
         result = PipelineResult(started_at=datetime.now(timezone.utc))
         # Resolve each stage's upstream dependencies: its ``input_from``, else the
         # stage immediately before it (the positional default), else none for a
-        # root stage that seeds from the ``-d`` target.
+        # root stage that seeds from the ``-d`` target. TARGET is a source that is ready
+        # from the start and never fails, unless ``exclude`` keeps it out of scope.
         deps: dict[str, tuple[str, ...]] = {}
         previous: tuple[str, ...] = ()
         for node in nodes:
@@ -316,9 +358,10 @@ class PipelineEngine:
             previous = (node.stage,)
         order = {node.stage: index for index, node in enumerate(nodes)}
 
-        outputs: dict[str, list[str]] = {}  # stage -> in-scope targets it produced
+        own = [seed] if seed and in_scope(seed, self.settings.exclude) else []
+        outputs: dict[str, list[str]] = {TARGET: own}  # stage -> in-scope targets it produced
         failed: set[str] = set()  # failed/skipped stages: their consumers cannot run
-        done: set[str] = set()  # stages already processed (ran or skipped)
+        done: set[str] = {TARGET}  # stages already processed (ran or skipped)
         node_results: dict[str, NodeResult] = {}
         stage_records: dict[str, list[ToolRecord]] = {}
         excluded: dict[str, list[str]] = {}  # per-stage out-of-scope hosts
@@ -354,6 +397,9 @@ class PipelineEngine:
         # Emit nodes, records and excluded hosts in plan order (the latter
         # deduplicated, keeping the first stage that dropped each host).
         seen: set[str] = set()
+        if seed and not own and any(TARGET in node.sources for node in nodes):
+            seen.add(hostname_of(seed))
+            result.excluded.append(hostname_of(seed))
         for node in nodes:
             result.nodes.append(node_results[node.stage])
             result.by_stage[node.stage] = stage_records[node.stage]
@@ -413,6 +459,9 @@ class PipelineEngine:
         if not sources:
             return node, await self._run_node(node, seed, [], extra_input=extra_input)
         targets = self._uniq([target for source in sources for target in outputs.get(source, [])])
+        if TARGET in sources and seed and seed.rstrip("/") == f"https://{hostname_of(seed)}":
+            # The same site under both spellings would be scanned twice.
+            targets = [target for target in targets if target != hostname_of(seed)]
         return node, await self._run_node(node, None, targets, extra_input=extra_input)
 
     async def run_single(
@@ -424,10 +473,16 @@ class PipelineEngine:
         pipeline stage; ``ctx.inputs`` plays the role of the previous stage.
         """
         self._proc_sem = None  # a fresh budget, built on this loop at this concurrency
-        with stopping_tools_on_signals():
-            return await self._run_node(
-                node, ctx.target, ctx.inputs, parse=parse, extra_input=ctx.extra_input
-            )
+        shown = self._on_record
+        if shown is not None:
+            self._on_record = _each_port_once(shown)
+        try:
+            with stopping_tools_on_signals():
+                return await self._run_node(
+                    node, ctx.target, ctx.inputs, parse=parse, extra_input=ctx.extra_input
+                )
+        finally:
+            self._on_record = shown
 
     def _proc_semaphore(self) -> asyncio.Semaphore:
         """The shared tool-process budget, created lazily on the running loop.
@@ -448,8 +503,10 @@ class PipelineEngine:
         for node in nodes:
             check_stage_name(node.stage)
         check_stage_files([node.stage for node in nodes])
-        seen: set[str] = set()
+        seen: set[str] = {TARGET}
         for node in nodes:
+            if node.stage == TARGET:
+                raise ValueError(f"a stage cannot be called {TARGET!r}: input_from uses it for the run's own target")
             if not seen.issuperset(node.sources):
                 raise ValueError(
                     f"node {node.stage!r} has input_from={node.input_from!r}, "
@@ -503,6 +560,10 @@ class PipelineEngine:
             # found before timing out or crashing belongs in the report.
             partial = exc.partial_records[: node.max_records] if node.max_records else exc.partial_records
             return NodeResult(node=node, ok=False, count=len(partial), error=_explain(node.tool, exc)), partial
+        except ParseError as exc:
+            # The tool ran, but its report cannot be used. The adapter says why.
+            LOG.warning("stage %s failed: %s", node.stage, exc)
+            return NodeResult(node=node, ok=False, count=0, error=str(exc)), []
         except (ToolNotFoundError, ValueError) as exc:
             # Expected, user-actionable pre-flight errors (missing wordlist,
             # missing target): a clean stage failure, no scary traceback.
@@ -551,17 +612,26 @@ class PipelineEngine:
             output_dir=self._output_dir(),
             controls=ctx.controls,
         )
+        totals = ""
+
+        async def on_stderr(line: str) -> None:
+            nonlocal totals
+            if node.tool == "nuclei" and line.startswith("{"):
+                totals = line
+            if self._on_stderr is not None:
+                await self._on_stderr(line)
+
         try:
             cmd = adapter.build_cmd(run_ctx)
             await self._emit(StageEvent(kind="start", stage=node.stage, tool=node.tool, done=0, total=1))
             async with self._proc_semaphore():
-                return await run_stage(
+                records = await run_stage(
                     cmd,
                     tool=node.tool,
                     stage=node.stage_id,
                     context=self.context,
                     on_record=self._on_record,
-                    on_stderr=self._on_stderr,
+                    on_stderr=on_stderr,
                     on_stdout_raw=self._on_stdout_raw,
                     parse_line=adapter.parse_line,
                     parse_buffer=adapter.parse_output if adapter.buffered else None,
@@ -569,6 +639,9 @@ class PipelineEngine:
                     timeout=self.settings.stage_timeout,
                     env=tool_environment(adapter.spec.env),
                 )
+            if totals:
+                _check_coverage(node.tool, totals, records)
+            return records
         finally:
             # A session keeps its .input next to the stage's JSONL; without one
             # it is a temp file only this process uses, so it goes with the stage.

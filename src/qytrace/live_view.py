@@ -234,7 +234,7 @@ class PipelineLiveView:
                 "" if elapsed is None else f"{elapsed:.1f}s",
             ]
             if with_note:
-                row.append(stage.note)
+                row.append(Text(stage.note, style="err"))  # not markup: it can hold [brackets]
             table.add_row(*row)
         return table
 

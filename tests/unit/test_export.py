@@ -95,3 +95,17 @@ class TestCsv:
     def test_header_is_the_documented_columns(self) -> None:
         header = next(csv.reader(io.StringIO(to_csv(_payload()))))
         assert header == ["tool", "kind", "severity", "target", "detail", "muted"]
+
+
+def test_two_matches_of_one_template_can_be_told_apart() -> None:
+    records = [
+        {"kind": "vuln", "tool": "nuclei", "template_id": "missing-headers", "matcher_name": header,
+         "info": {"name": "Missing Headers", "severity": "info"}, "target": "https://example.com"}
+        for header in ("x-frame-options", "referrer-policy")
+    ]
+    sarif = to_sarif({"records": records})["runs"][0]
+    assert [r["message"]["text"] for r in sarif["results"]] == [
+        "Missing Headers: x-frame-options", "Missing Headers: referrer-policy",
+    ]
+    assert [rule["name"] for rule in sarif["tool"]["driver"]["rules"]] == ["Missing Headers"]
+    assert "Missing Headers: referrer-policy" in to_csv({"records": records})

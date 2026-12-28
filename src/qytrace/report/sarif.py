@@ -12,7 +12,7 @@ from __future__ import annotations
 from typing import Any
 
 from qytrace import __version__
-from qytrace.pipeline.schemas import as_mapping
+from qytrace.pipeline.schemas import as_mapping, finding_name
 
 __all__ = ["to_sarif"]
 
@@ -29,7 +29,7 @@ def _result(record: dict[str, Any]) -> dict[str, Any] | None:
     if kind == "vuln":
         rule_id = str(record.get("template_id") or "unknown")
         level = _LEVEL.get(str(info.get("severity") or "").lower(), "note")
-        name = str(info.get("name") or rule_id)
+        name = finding_name(str(info.get("name") or rule_id), record.get("matcher_name"))
         description = str(info.get("description") or "")
         message = f"{name} — {description}" if description else name
         where = str(record.get("matched_at") or record.get("target") or "")

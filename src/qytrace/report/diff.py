@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from qytrace.pipeline.schemas import as_int
+from qytrace.pipeline.schemas import as_int, finding_name
 from qytrace.tools.targets import hostname_of
 
 __all__ = ["Change", "RunDiff", "compare", "coverage", "find_baseline", "load_report", "resolve_report"]
@@ -216,8 +216,9 @@ def _items(record: dict[str, Any]) -> list[tuple[tuple[str, str], _Item]]:
         intel = record.get("intel")
         kev = bool(intel.get("kev")) if isinstance(intel, dict) else None
         severity = str(info.get("severity") or "unknown").lower()
-        key = f"{template}|{_matcher(record)}|{_url_key(where)}"
-        name = str(info.get("name") or template or "finding")
+        matcher = _matcher(record)
+        key = f"{template}|{matcher}|{_url_key(where)}"
+        name = finding_name(str(info.get("name") or template or "finding"), matcher)
         # A muted finding (triage) is not news when it appears or disappears; a
         # mute that became exploited in the wild still surfaces (the "changed"
         # path is not gated by `tracked`).

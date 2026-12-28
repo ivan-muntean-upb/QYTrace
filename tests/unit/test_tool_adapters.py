@@ -113,6 +113,25 @@ def test_ffuf_builds_command_with_a_real_wordlist(tmp_path: Path) -> None:
     assert "https://example.com/FUZZ" in command
 
 
+@pytest.mark.parametrize(
+    ("target", "url"),
+    [
+        ("https://example.com/FUZZ", "https://example.com/FUZZ"),
+        ("https://example.com/api/FUZZ/info", "https://example.com/api/FUZZ/info"),
+        ("example.com/item?id=FUZZ", "https://example.com/item?id=FUZZ"),
+        ("https://example.com/api/", "https://example.com/api/FUZZ"),
+    ],
+)
+def test_ffuf_puts_the_words_where_the_target_says(target: str, url: str, tmp_path: Path) -> None:
+    """``/FUZZ`` in the target used to become ``/FUZZ/FUZZ``, which found nothing and said so calmly."""
+    wordlist = tmp_path / "words.txt"
+    wordlist.write_text("admin\n", encoding="utf-8")
+    command = _adapter("ffuf").build_cmd(  # type: ignore[attr-defined]
+        ToolContext(target=target, extra_input=str(wordlist))
+    )
+    assert command[command.index("-u") + 1] == url
+
+
 def test_ffuf_prefixes_https_onto_a_bare_host(tmp_path: Path) -> None:
     """ffuf rejects ``-u host/FUZZ`` (no scheme); a bare host from subfinder must become https://host."""
     wordlist = tmp_path / "words.txt"

@@ -258,7 +258,7 @@ def test_a_plan_lists_each_stage_with_what_it_reads_and_its_tool_state(
 
     assert [(s.index, s.tool, s.stage, s.consumes, s.state) for s in plan.stages] == [
         (1, "subfinder", "subdomains", "seed", "ready"),
-        (2, "httpx", "live_http", "subdomains", "ready"),
+        (2, "httpx", "live_http", "target + subdomains", "ready"),
         (3, "nuclei", "vulns", "live_http", "not installed"),
     ]
     assert plan.blocking == (Blocker("vulns", "nuclei", "not installed"),) and not plan.ready

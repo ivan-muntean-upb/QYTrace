@@ -32,7 +32,7 @@ from urllib.parse import quote
 from qytrace._files import session_path, write_private
 from qytrace.exceptions import ReportError
 from qytrace.logging import get_logger
-from qytrace.pipeline.engine import NodeResult, PipelineResult
+from qytrace.pipeline.engine import TARGET, NodeResult, PipelineResult
 from qytrace.pipeline.schemas import CveIntel, MailSecurity, ToolRecord, as_int, as_mapping
 from qytrace.posture.tls import SOON_DAYS, URGENT_DAYS, Cert, certificates
 from qytrace.report.diff import REAL, RunDiff
@@ -525,7 +525,9 @@ def _flow(nodes: list[NodeResult], seed: str | None) -> str:
     by_stage = {nr.node.stage: index for index, nr in enumerate(nodes)}
     parents: list[list[int]] = []
     for index, nr in enumerate(nodes):
-        sources = [by_stage.get(source, index - 1) for source in nr.node.sources] or [index - 1]
+        # The seed (-1) and a stage together: only the stage is drawn, one line is enough.
+        stages = [source for source in nr.node.sources if source != TARGET]
+        sources = [by_stage.get(source, index - 1) for source in stages] or [-1 if nr.node.sources else index - 1]
         parents.append([parent if 0 <= parent < index else -1 for parent in dict.fromkeys(sources)])  # -1: the seed
     shift = 1 if seed else 0
     columns: list[int] = []

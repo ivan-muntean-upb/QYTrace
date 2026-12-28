@@ -12,6 +12,7 @@ import pytest
 from typer.testing import CliRunner
 
 from qytrace.cli import app
+from qytrace.cli.review import interactive_review
 from qytrace.review import InputError, review
 from qytrace.review.access import compare_access, read_markers
 from qytrace.review.output import html_report, sections
@@ -428,3 +429,13 @@ class TestCommand:
         )
         assert "A received B&#x27;s data" in saved
         assert [value for value in PRIVATE if value in saved + result.output] == []
+
+    def test_the_menu_asks_for_the_second_account(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        files = _write(tmp_path, HAR_A, HAR_B)
+        answers = iter(["", str(files["har"]), "", str(files["access"]), "", str(files["markers_b"])])
+        monkeypatch.setattr("typer.prompt", lambda *_, **__: next(answers))
+        interactive_review()
+        assert "HIGH · entry 3 of A" in capsys.readouterr().out
+        assert next(answers, None) is None

@@ -146,6 +146,8 @@ class TestDnstwist:
         for rows in ([], failed, self._ROWS[1:]):
             with pytest.raises(ParseError, match="DNS"):
                 dnstwist.parse_output(json.dumps(rows))
+        with pytest.raises(ParseError, match="DNS"):  # what it prints for a name that is not registered
+            dnstwist.parse_output("")
         assert dnstwist.parse_output(json.dumps(self._ROWS[:1])) == []
 
     def test_only_registered_names_are_asked_for(self) -> None:

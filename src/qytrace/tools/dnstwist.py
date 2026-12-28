@@ -29,10 +29,9 @@ class DnstwistTool(BaseTool):
         return [str(self.binary), "--registered", "--format", "json", *self.static_flags(), hostname_of(ctx.target)]
 
     def parse_output(self, text: str) -> list[ToolRecord]:
-        if not text.strip():
-            return []
         try:
-            rows = json.loads(text)
+            # It prints nothing at all when no name is registered, the domain itself included.
+            rows = json.loads(text) if text.strip() else []
         except json.JSONDecodeError as exc:
             raise ParseError(f"[{self.name}] invalid JSON report: {exc}") from exc
         if not isinstance(rows, list):

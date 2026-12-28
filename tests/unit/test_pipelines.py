@@ -21,7 +21,8 @@ def test_recon_to_vuln_vuln_stages_all_consume_live_http() -> None:
     by_tool = {n.tool: n for n in nodes}
     assert [n.tool for n in nodes] == ["subfinder", "httpx", "nuclei", "ffuf", "gowitness"]
     assert by_tool["subfinder"].input_from is None
-    assert by_tool["httpx"].input_from is None
+    # The target too: subfinder seldom lists the domain itself, and may list nothing.
+    assert by_tool["httpx"].input_from == ("target", "subdomains")
     for tool in ("nuclei", "ffuf", "gowitness"):
         assert by_tool[tool].input_from == "live_http", tool
 

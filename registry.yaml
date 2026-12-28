@@ -23,7 +23,9 @@
 # NOTE (PlatformDiscovery naming): ProjectDiscovery tools use
 # "_<os>_<arch>"; gitleaks uses "x64" instead of "amd64"; ffuf/rustscan
 # publish both tar.gz and zip. The adapters (qytrace/tools/*.py) already hardcode their
-# output flags (-silent -jsonl / -json), so interactive_input is empty here.
+# output flags (-silent -jsonl / -json), so interactive_input holds little here. The
+# version is pinned in tools.lock, so no tool needs to ask its maker for a newer one.
+# nuclei still does: the same switch would also stop its templates from updating.
 
 subfinder:
   repo: projectdiscovery/subfinder
@@ -35,7 +37,8 @@ subfinder:
     - "subfinder_*_windows_amd64.zip"
   archive: zip
   binary: subfinder
-  interactive_input: {}
+  interactive_input:
+    "-disable-update-check": ""
 
 naabu:
   repo: projectdiscovery/naabu
@@ -47,7 +50,8 @@ naabu:
     - "naabu_*_windows_amd64.zip"
   archive: zip
   binary: naabu
-  interactive_input: {}
+  interactive_input:
+    "-disable-update-check": ""
 
 httpx:
   repo: projectdiscovery/httpx
@@ -59,7 +63,8 @@ httpx:
     - "httpx_*_windows_amd64.zip"
   archive: zip
   binary: httpx
-  interactive_input: {}
+  interactive_input:
+    "-disable-update-check": ""
 
 nuclei:
   repo: projectdiscovery/nuclei
@@ -71,7 +76,11 @@ nuclei:
     - "nuclei_*_windows_amd64.zip"
   archive: zip
   binary: nuclei
-  interactive_input: {}
+  # One line of totals when it ends: how much of the scan was done (see engine.py).
+  interactive_input:
+    "-stats": ""
+    "-stats-json": ""
+    "-stats-interval": "3600"
 
 ffuf:
   repo: ffuf/ffuf

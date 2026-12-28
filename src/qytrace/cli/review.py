@@ -133,19 +133,28 @@ def review_cmd(
             raise typer.Exit(1)
 
 
+def _optional_path(question: str) -> str:
+    return str(typer.prompt(question, default="", show_default=False)).strip()
+
+
 def interactive_review() -> None:
     """Local review action for users already in the interactive launcher."""
     console.print("[bold cyan]Offline review[/bold cyan]   Enter a local path without quotes.")
-    cert = str(typer.prompt("Certificate file (optional)", default="", show_default=False)).strip()
-    har = str(typer.prompt("Browser HAR (optional)", default="", show_default=False)).strip()
+    cert = _optional_path("Certificate file (optional)")
+    har = _optional_path("Browser HAR (optional)")
     if not cert and not har:
         console.print("[dim]No files selected.[/dim]")
         return
-    spec = None
+    spec = access = markers_a = markers_b = ""
     if har:
-        spec = str(
-            typer.prompt("OpenAPI JSON or YAML (optional)", default="", show_default=False)
-        ).strip()
+        spec = _optional_path("OpenAPI JSON or YAML (optional)")
+        access = _optional_path("Second account's HAR, to compare access (optional)")
+    if access:
+        console.print(
+            '[dim]Marker files list strings only one account should see: {"markers": ["..."]}[/dim]'
+        )
+        markers_a = _optional_path("Markers of the first account (optional)")
+        markers_b = _optional_path("Markers of the second account (optional)")
     name = None
     if cert:
         name = (
@@ -156,5 +165,8 @@ def interactive_review() -> None:
         cert=Path(cert).expanduser() if cert else None,
         har=Path(har).expanduser() if har else None,
         openapi=Path(spec).expanduser() if spec else None,
+        access=Path(access).expanduser() if access else None,
+        markers_a=Path(markers_a).expanduser() if markers_a else None,
+        markers_b=Path(markers_b).expanduser() if markers_b else None,
         name=name,
     )

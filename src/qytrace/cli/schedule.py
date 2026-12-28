@@ -130,7 +130,13 @@ def _schedule_posix(
         return
     line = schedule.cron_line(plan, program=program, root=root, log=log, expr=cron)
     console.print("[muted]Add this line to your crontab (`crontab -e`), or re-run with --install:[/muted]")
-    console.print(line, highlight=False)
+    print_copyable(line)
+
+
+def print_copyable(line: str) -> None:
+    """One line for the user to copy: Rich would wrap it with real line breaks, and a
+    crontab entry in pieces is a broken one."""
+    console.print(line, highlight=False, markup=False, soft_wrap=True)
 
 
 def _schedule_windows(
@@ -148,4 +154,4 @@ def _schedule_windows(
         return
     argv = schedule.schtasks_command(plan, program=program, root=root, log=log)
     console.print("[muted]Run this to register the task (or re-run with --install):[/muted]")
-    console.print(subprocess.list2cmdline(argv), highlight=False)
+    print_copyable(subprocess.list2cmdline(argv))

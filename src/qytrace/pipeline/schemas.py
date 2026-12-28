@@ -250,6 +250,12 @@ class CveIntel(BaseModel):
     metasploit: bool = False
 
 
+def finding_name(name: str, matcher: object) -> str:
+    """A template's name with the check that matched: one template can report ten missing
+    headers, and without the header's name the ten rows look the same."""
+    return f"{name}: {matcher}" if name and matcher else name
+
+
 class NucleiResult(ToolRecord):
     """Template-based vulnerability scan: ``{"template-id", "info", "matched-at", ...}``.
 
@@ -276,8 +282,7 @@ class NucleiResult(ToolRecord):
 
     @property
     def name(self) -> str:
-        name = self.info.get("name", "")
-        return str(name) if name else self.template_id
+        return finding_name(str(self.info.get("name") or self.template_id), self.matcher_name)
 
     @property
     def severity(self) -> str:

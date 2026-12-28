@@ -42,11 +42,12 @@ class FfufTool(BaseTool):
         base = targets[0]
         if not base.startswith(("http://", "https://")):
             base = f"https://{base}"  # bare host from subfinder -> https seed
-        base = base.rstrip("/")
+        # ffuf's own way to say where the words go, e.g. /api/FUZZ or /item?id=FUZZ.
+        url = base if "FUZZ" in base else f"{base.rstrip('/')}/FUZZ"
         cmd: list[str] = [
             str(self.binary),
             "-u",
-            f"{base}/FUZZ",
+            url,
             "-w",
             wordlist,
             "-json",

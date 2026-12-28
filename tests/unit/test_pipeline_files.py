@@ -75,6 +75,15 @@ class TestLoadPipelineFile:
         with pytest.raises(RegistryError, match="input_from"):
             load_pipeline_file(path)
 
+    def test_input_from_may_name_the_target_itself(self, tmp_path: Path) -> None:
+        path = _write(tmp_path, "own", "nodes:\n  - tool: subfinder\n    stage: subs\n  - tool: httpx\n    stage: web\n    input_from: [target, subs]\n")
+        assert load_pipeline_file(path)[1].input_from == ("target", "subs")
+
+    def test_no_stage_may_be_called_target(self, tmp_path: Path) -> None:
+        path = _write(tmp_path, "taken", "nodes:\n  - tool: httpx\n    stage: target\n")
+        with pytest.raises(RegistryError, match="target"):
+            load_pipeline_file(path)
+
     def test_duplicate_stage_names_are_rejected(self, tmp_path: Path) -> None:
         path = _write(tmp_path, "dupe", "nodes:\n  - tool: httpx\n    stage: a\n  - tool: nuclei\n    stage: a\n")
         with pytest.raises(RegistryError, match="stage"):

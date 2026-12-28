@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
 import sys
 import tempfile
@@ -25,6 +26,7 @@ from qytrace.pipeline.context import SessionContext
 from qytrace.pipeline.engine import Node, PipelineEngine, StageEvent
 from qytrace.pipeline.schemas import ToolRecord
 from qytrace.plugin import BaseTool, ToolContext
+from qytrace.tools.nuclei import NucleiTool
 
 
 class _StubTool(BaseTool):
@@ -465,6 +467,55 @@ class TestEngine:
         assert {record.tool for record in result.records} == {"httpx"} == set(live)
         assert result.totals_by_tool["urlfinder"] == 3, "the stage still says how many it passed on"
 
+    @pytest.mark.parametrize(
+        ("seed", "found", "expected"),
+        [
+            ("example.com", ["www.example.com", "example.com"], ["example.com", "www.example.com"]),
+            ("https://example.com/", ["example.com", "www.example.com"], ["https://example.com/", "www.example.com"]),
+            ("http://example.com:8080", ["example.com"], ["http://example.com:8080", "example.com"]),
+            ("example.com", [], ["example.com"]),  # subfinder failed: the site itself is still scanned
+        ],
+    )
+    async def test_the_target_itself_is_scanned_with_what_was_found_under_it(
+        self, seed: str, found: list[str], expected: list[str], tmp_path: Path
+    ) -> None:
+        seen: dict[str, list[str]] = {}
+        engine = self._printers(tmp_path, {"subfinder": found, "httpx": ["a"]}, seen)
+        nodes = [Node(tool="subfinder", stage="found"), Node(tool="httpx", stage="live", input_from=("target", "found"))]
+        result = await engine.run(nodes, seed=seed)
+        assert seen["httpx"] == expected
+        assert result.nodes[1].ok
+
+    async def test_an_excluded_target_is_not_scanned(self, tmp_path: Path) -> None:
+        seen: dict[str, list[str]] = {}
+        engine = self._printers(tmp_path, {"subfinder": ["www.example.com"], "httpx": ["a"]}, seen)
+        engine.settings.exclude = ["example.com"]
+        nodes = [Node(tool="subfinder", stage="found"), Node(tool="httpx", stage="live", input_from=("target", "found"))]
+        result = await engine.run(nodes, seed="example.com")
+        assert "example.com" not in seen.get("httpx", [])
+        assert result.excluded[0] == "example.com", "and the run says so"
+
+    async def test_no_stage_may_be_called_target(self, tmp_path: Path) -> None:
+        engine = self._printers(tmp_path, {"httpx": ["a"]}, {})
+        with pytest.raises(ValueError, match="cannot be called 'target'"):
+            await engine.run([Node(tool="httpx", stage="target")], seed="a")
+
+    async def test_a_port_printed_twice_is_shown_once(self, tmp_path: Path) -> None:
+        engine = self._printers(tmp_path, {"naabu": ["a:80", "a:443", "a:80"]}, {})
+        live: list[str] = []
+
+        async def shown(record: ToolRecord) -> None:
+            live.append(record.target)
+
+        engine.set_record_callback(shown)
+        result = await engine.run([Node(tool="naabu", stage="ports")], seed="s")
+        assert live == [record.target for record in result.records]
+        assert len(live) == 2
+
+        live.clear()
+        _, records = await engine.run_single(Node(tool="naabu", stage="ports"), ToolContext(target="s"))
+        assert live == [record.target for record in records] and len(live) == 2
+
     async def test_input_from_unknown_stage_is_rejected_up_front(self, tmp_path: Path) -> None:
         registry_path = tmp_path / "registry.yaml"
         registry_path.write_text(
@@ -644,6 +695,41 @@ class TestEngine:
         assert result.ok is not bool(error) and error in (result.error or "")
         assert (warning in caplog.text) if warning else ("requests to" not in caplog.text)
         assert len(shown) == 1, "the tool's own output still reaches the screen"
+
+    @pytest.mark.parametrize(
+        ("percent", "found", "error", "warning"),
+        [("100", 0, "", ""), ("99", 0, "", ""), ("68", 1, "", "only 68% of its checks"),
+         ("0", 0, "got no answer from any target", ""), ("0", 1, "", "only 0% of its checks"), (None, 0, "", "")],
+        ids=["whole", "a few errors", "a site gave up", "nothing answered", "found before it gave up", "no totals"],
+    )
+    async def test_a_scan_nuclei_cut_short_is_not_a_clean_result(
+        self, tmp_path: Path, monkeypatch, caplog: pytest.LogCaptureFixture,
+        percent: str | None, found: int, error: str, warning: str,
+    ) -> None:
+        """It drops a site after 30 errors and exits 0; only its last line of totals tells."""
+        registry_path = tmp_path / "registry.yaml"
+        registry_path.write_text("nuclei:\n  repo: org/nuclei\n  asset_patterns: []\n", encoding="utf-8")
+        engine = _make_engine(tmp_path, registry_path)
+        adapter = NucleiTool(engine.tool_manager.spec("nuclei"), tmp_path / "nuclei")
+        monkeypatch.setattr(engine, "build_tool", lambda name: adapter)
+
+        async def run(command, *, on_stderr, **kwargs):
+            await on_stderr("[WRN] an ordinary line")
+            if percent is not None:
+                await on_stderr(json.dumps({"errors": "198", "percent": percent, "total": "7243"}))
+            return [ToolRecord(tool="nuclei", target="http://a", kind="vuln")] * found
+
+        monkeypatch.setattr("qytrace.pipeline.engine.run_stage", run)
+        logger = logging.getLogger("qytrace.engine")
+        logger.addHandler(caplog.handler)
+        try:
+            result, records = await engine._attempt(Node("nuclei", "vulns"), ToolContext(target="http://a"), parse=True)
+        finally:
+            logger.removeHandler(caplog.handler)
+
+        assert result.ok is not bool(error) and error in (result.error or "")
+        assert len(records) == found
+        assert (warning in caplog.text) if warning else ("of its checks" not in caplog.text)
 
     async def test_fan_out_fails_the_stage_only_when_every_target_fails(self, tmp_path: Path, monkeypatch) -> None:
         registry_path = tmp_path / "registry.yaml"

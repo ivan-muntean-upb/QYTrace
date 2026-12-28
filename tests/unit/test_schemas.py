@@ -98,6 +98,8 @@ class TestValidation:
         rec = validate_record("nuclei", _line(raw), 5)
         assert isinstance(rec, NucleiResult)
         assert (rec.matcher_name, rec.extracted_results, rec.protocol) == ("header", ["7.4.3"], "http")
+        # Ten missing headers are ten rows of one template: the name says which is which.
+        assert rec.name.endswith(": header")  # type: ignore[attr-defined]
         assert (rec.ip, rec.curl_command) == ("192.0.2.1", "curl -X GET https://a.com")
 
     def test_nuclei(self) -> None:

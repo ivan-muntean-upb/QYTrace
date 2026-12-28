@@ -8,8 +8,8 @@
     ffuf*      --brute-force open .git dirs on live hosts      (--ffuf)
     gowitness* --headless screenshots of live hosts            (--gowitness)
 
-The first stage seeds from the user's ``-d`` target; httpx reads subfinder's
-records, and nuclei / ffuf / gowitness each read httpx's live hosts
+The first stage seeds from the user's ``-d`` target; httpx reads that target and
+subfinder's records, and nuclei / ffuf / gowitness each read httpx's live hosts
 (``input_from="live_http"``). Every record is written to the Context Store as
 it arrives, so a crash mid-run loses nothing already written.
 """
@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from qytrace.pipeline.engine import Node
+from qytrace.pipeline.engine import TARGET, Node
 
 __all__ = ["ReconToVulnOptions", "build_recon_to_vuln"]
 
@@ -40,7 +40,7 @@ def build_recon_to_vuln(options: ReconToVulnOptions | None = None) -> list[Node]
     # gowitness screenshot ffuf's hits instead of the hosts themselves.
     nodes: list[Node] = [
         Node(tool="subfinder", stage="subdomains"),
-        Node(tool="httpx", stage="live_http", max_records=opts.max_httpx),
+        Node(tool="httpx", stage="live_http", max_records=opts.max_httpx, input_from=(TARGET, "subdomains")),
         Node(tool="nuclei", stage="vulns", max_records=opts.max_nuclei, input_from="live_http"),
     ]
     if opts.include_ffuf:

@@ -12,7 +12,8 @@ stem, next to the built-in Python ones::
         stage: live_http
       - tool: nuclei
         stage: vulns
-        input_from: live_http   # optional: defaults to the previous stage
+        input_from: live_http   # optional: defaults to the previous stage;
+                                # a list reads several, `target` is the run's own target
         max_records: 50         # optional: 0 = unlimited
         severity: critical,high # optional: nuclei -severity for this stage
         tags: cve               # optional: nuclei -tags for this stage
@@ -40,7 +41,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from qytrace.exceptions import RegistryError
 from qytrace.pipeline.context import check_stage_files, check_stage_name
-from qytrace.pipeline.engine import Node
+from qytrace.pipeline.engine import TARGET, Node
 
 __all__ = ["NodeSpec", "PipelineSpec", "load_pipeline_file", "discover_pipelines"]
 
@@ -52,7 +53,7 @@ class NodeSpec(BaseModel):
 
     tool: str = Field(min_length=1)
     stage: str = Field(min_length=1)
-    #: One earlier stage, or a list of them.
+    #: One earlier stage, or a list of them. ``target`` is the run's own target.
     input_from: str | list[str] | None = None
     max_records: int = Field(default=0, ge=0)
     #: Per-stage scan controls (override the run-wide --severity/--tags/--rate-limit
@@ -94,8 +95,13 @@ def load_pipeline_file(path: Path) -> list[Node]:
     except ValueError as exc:
         raise RegistryError(f"pipeline {path.name}: {exc}") from exc
 
-    seen: set[str] = set()
+    seen: set[str] = {TARGET}
     for node in spec.nodes:
+        if node.stage == TARGET:
+            raise RegistryError(
+                f"pipeline {path.name}: a stage cannot be called {TARGET!r}: "
+                "input_from uses it for the run's own target"
+            )
         if node.stage in seen:
             raise RegistryError(f"pipeline {path.name}: stage {node.stage!r} is defined twice")
         sources = [node.input_from] if isinstance(node.input_from, str) else node.input_from
