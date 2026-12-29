@@ -70,7 +70,7 @@ Replace `example.com` with a site you may scan. The pictures show a practice sho
 
 <img src="docs/images/menu.png" width="820" alt="The QYTrace menu: fifteen tools with their version, state and source, and the keys below them">
 
-Type a number or a name to run that tool, `r` for a pipeline, `w` to review your own files, and `q` to leave. Nothing is scanned until you choose something and give it a target. Everything below also works from here, without remembering commands.
+Type a number or a name to run that tool, `r` for a pipeline, `w` to review your own files, and `q` to leave. Nothing is scanned until you choose something and give it a target. Every scan and comparison below can be started from here too. Only the commands of step 8 are typed in the terminal.
 
 *Is a tool `missing`?* Run `./qytrace init`.
 
@@ -134,8 +134,11 @@ It tries misspellings of your domain and lists the ones somebody has registered.
 ### 6. Look for leaked keys
 
 ```sh
-./qytrace run trufflehog --target https://github.com/owner/repo   # a public repository, with its history
-./qytrace run gitleaks --target ../my-project                     # a folder on your computer
+# a public repository, with its history
+./qytrace run trufflehog --target https://github.com/owner/repo
+
+# a folder on your computer
+./qytrace run gitleaks --target ../my-project
 ```
 
 Found one? Deleting the line is not enough, because it stays in the history. Cancel the key where it was issued and make a new one.
@@ -145,9 +148,9 @@ Found one? Deleting the line is not enough, because it stays in the history. Can
 Can one user open what belongs to another? This mistake is called IDOR, and scanners miss it, because they do not know what belongs to whom. You need two accounts of your own on a site you may test. Here they are Alice and Bob.
 
 1. **Make Bob's data easy to recognise.** Log in as Bob and put a unique text somewhere, such as a note on an order.
-2. **Record Bob.** In a private browser window, press F12 and open **Network**. Turn on *Preserve log* (in Firefox: *Persist Logs*). Log in as Bob and open his pages. Then save the recording with *Export HAR* (in Firefox: *Save All As HAR*) as `bob.har`.
+2. **Record Bob.** In a private browser window, press F12 and open **Network**. Turn on *Preserve log* (in Firefox: *Persist Logs*). Log in as Bob and open his pages. Then save the recording with *Export HAR* (in Firefox: *Save All As HAR*) as `bob.har`, in a folder outside the repository. It holds private data. Here that folder is `../private`.
 3. **Record Alice** the same way in a new private window. While you are Alice, also open the address of Bob's order. A correct site refuses. Save it as `alice.har`.
-4. **Write down what only one of them should see**: `a.json` for Alice and `b.json` for Bob.
+4. **Write down what only one of them should see**: `a.json` for Alice and `b.json` for Bob. Bob's could be:
 
    ```json
    { "markers": ["bob@uni.example", "user-5000", "a-note-only-bob-should-see"] }
@@ -156,22 +159,28 @@ Can one user open what belongs to another? This mistake is called IDOR, and scan
 5. **Compare.** QYTrace only reads the files. It sends nothing.
 
    ```sh
-   ./qytrace review --har alice.har --access bob.har --markers-a a.json --markers-b b.json --save compare
+   ./qytrace review \
+     --har ../private/alice.har --markers-a ../private/a.json \
+     --access ../private/bob.har --markers-b ../private/b.json \
+     --save ../private/compare
    ```
 
 <img src="docs/images/compare.png" width="820" alt="The comparison: Alice received Bob's data from the orders address, rated high">
 
 **HIGH** means that Alice received Bob's data: the shop gives an order to anyone who knows its number. **Medium** means that she asked for something of Bob's and got a success. *Objects both accounts got* may simply be public, so check those by hand. The shop's invoices are missing from the list because it refused to show them to her, as it should.
 
-In the menu: `w`. The recordings hold private data, so keep them out of the repository. [All the details](docs/offline-review.md#compare-two-accounts-idor).
+On Windows, type the command on one line without the `\`. In the menu it is `w`. [All the details](docs/offline-review.md#compare-two-accounts-idor).
 
 ### 8. Scan again and compare
 
 Fix what you found, then run the same command again. QYTrace says what is new and what is gone.
 
 ```sh
-./qytrace mute http-missing-security-headers -t example.com -r accepted_risk   # known and accepted
-./qytrace schedule recon-to-vuln --target example.com --every daily --at 08:40 # prints the entry, --install adds it
+# accept a finding you know about: it stays in the report, marked as muted
+./qytrace mute http-missing-security-headers -t example.com -r accepted_risk
+
+# scan every day; this shows the entry, and --install adds it
+./qytrace schedule recon-to-vuln --target example.com --every daily --at 08:40
 ```
 
 *Does a scan end with a warning such as `nuclei did only 74% of its checks`?* The site stopped answering, so an empty result does not mean that it is safe. Run it again with a lower `--rate-limit`.
