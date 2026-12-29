@@ -14,17 +14,24 @@ QYTrace is a terminal workspace for checking the security of your own sites, ser
 > [!IMPORTANT]
 > Scan only systems you own or have written permission to test. The tools send real requests.
 
-[Quick start](#quick-start) · [Menu](#menu) · [Tools](#tools) · [New tools](#the-six-new-tools) · [Pipelines](#pipelines) · [Results](#results) · [Local review](#local-review) · [Dependencies](#dependencies) · [Settings](#settings) · [Troubleshooting](#troubleshooting) · [Development](#development)
+[Quick start](#quick-start) · **[Guide](#guide)** · [Menu](#menu) · [Tools](#tools) · [New tools](#the-six-new-tools) · [Pipelines](#pipelines) · [Results](#results) · [Local review](#local-review) · [Dependencies](#dependencies) · [Settings](#settings) · [Troubleshooting](#troubleshooting) · [Development](#development)
 
 ## Quick start
 
-Open a terminal in the directory containing `pyproject.toml` and `registry.yaml`. On macOS you can also double-click **QYTrace.command** in Finder.
+```sh
+git clone https://github.com/ivan-muntean-upb/QYTrace.git
+cd QYTrace
+```
+
+Then, in that directory:
 
 | Step | macOS or Linux | Windows PowerShell |
 | --- | --- | --- |
 | 1. Install the tools | `./qytrace init` | `.\qytrace.bat init` |
 | 2. Check that they are ready | `./qytrace status` | `.\qytrace.bat status` |
 | 3. Open the menu | `./qytrace` | `.\qytrace.bat` |
+
+On macOS you can also double-click **QYTrace.command** in Finder. The [guide](#guide) shows what to do next.
 
 The launcher prepares a project-local Python environment with [uv](https://docs.astral.sh/uv/). The first launch may download uv, Python and project dependencies. QYTrace supports Python 3.10 and later. The checkout selects Python 3.14 by default.
 
@@ -37,6 +44,137 @@ The launcher prepares a project-local Python environment with [uv](https://docs.
 At the **terminal prompt**, enter a full command such as `./qytrace deps --issues`. At **Select tool or action**, enter a menu key such as `d` and press Enter. Use `q` in the main menu to return to your terminal.
 
 The examples below use the macOS and Linux launcher. On Windows, substitute `.\qytrace.bat` for `./qytrace`. The bare command `qytrace` works when the project's environment is active or the command is on your PATH.
+
+## Guide
+
+New here? Follow the steps from top to bottom. Otherwise jump to what you need.
+
+| I want to… | Step |
+| --- | --- |
+| see everything in one place | [1. Open the menu](#1-open-the-menu) |
+| check a website | [2. Scan a site](#2-scan-a-site) |
+| find pages and backups everybody forgot | [3. Look deeper](#3-look-deeper) |
+| check a server | [4. Scan a server](#4-scan-a-server) |
+| find fakes of my domain | [5. Look for look-alike domains](#5-look-for-look-alike-domains) |
+| find passwords and keys in my code | [6. Look for leaked keys](#6-look-for-leaked-keys) |
+| check that users cannot open each other's data | [7. Compare two accounts](#7-compare-two-accounts) |
+| know when something changes | [8. Scan again and compare](#8-scan-again-and-compare) |
+
+Replace `example.com` with a site you may scan. The pictures show a practice shop that ran on our own computer.
+
+### 1. Open the menu
+
+```sh
+./qytrace
+```
+
+<img src="docs/images/menu.png" width="820" alt="The QYTrace menu: fifteen tools with their version, state and source, and the keys below them">
+
+Type a number or a name to run that tool, `r` for a pipeline, `w` to review your own files, and `q` to leave. Nothing is scanned until you choose something and give it a target. Everything below also works from here, without remembering commands.
+
+*Is a tool `missing`?* Run `./qytrace init`.
+
+### 2. Scan a site
+
+```sh
+./qytrace pipeline recon-to-vuln --target example.com --ffuf
+```
+
+In the menu: `r`, then `recon-to-vuln`.
+
+<img src="docs/images/scan.png" width="760" alt="A finished scan: one live site, a medium finding for a public database dump, and one new finding since the last scan">
+
+How to read it:
+
+- Each green square at the top is one finished tool.
+- The tree shows every site that answered, with its status and title. Under it is what was found there.
+- **critical**, **high** and **medium** come first and are worth fixing. **info** is mostly advice. Here a database dump, `backup.sql`, could be downloaded by anyone.
+- *Since…* compares with the last scan of the same target. The dump is new.
+
+The last lines give the path of the report. Open `report.html` in a browser:
+
+<img src="docs/images/report.png" width="760" alt="The HTML report: number of records, findings by severity, and records by tool">
+
+**Findings** lists every problem with its address. **Hosts** shows what runs where, and **Screenshots** shows how each site looks.
+
+### 3. Look deeper
+
+```sh
+./qytrace pipeline deep-recon --target example.com --rate-limit 50
+```
+
+This one takes longer and sends more requests. It guesses more subdomains, clicks through the whole site and asks web archives which addresses the site had years ago. At the end it says what still answers although no page links to it:
+
+```text
+Forgotten addresses: 3 finding(s), 1 of them a backup, log or settings file
+```
+
+| Finding | Example | What to do |
+| --- | --- | --- |
+| medium | A backup, log or settings file | Take it off the server. If it held passwords, change them |
+| low | An old API version beside a newer one | Switch it off, if nobody uses it |
+| info | Another old page | Check whether it should still be public |
+
+### 4. Scan a server
+
+```sh
+./qytrace pipeline ports-to-vuln --target 192.0.2.10
+```
+
+Use it when you have an address instead of a site. It finds the open ports, names the program and version behind each one, and checks the sites on them. It also warns about certificates that are about to expire. An open port you did not expect is worth a look even without a finding.
+
+### 5. Look for look-alike domains
+
+```sh
+./qytrace run dnstwist --target example.com
+```
+
+It tries misspellings of your domain and lists the ones somebody has registered. Look first at those that accept mail, because they can send and receive letters in a name that looks like yours. Some may be harmless, or belong to you.
+
+### 6. Look for leaked keys
+
+```sh
+./qytrace run trufflehog --target https://github.com/owner/repo   # a public repository, with its history
+./qytrace run gitleaks --target ../my-project                     # a folder on your computer
+```
+
+Found one? Deleting the line is not enough, because it stays in the history. Cancel the key where it was issued and make a new one.
+
+### 7. Compare two accounts
+
+Can one user open what belongs to another? This mistake is called IDOR, and scanners miss it, because they do not know what belongs to whom. You need two accounts of your own on a site you may test. Here they are Alice and Bob.
+
+1. **Make Bob's data easy to recognise.** Log in as Bob and put a unique text somewhere, such as a note on an order.
+2. **Record Bob.** In a private browser window, press F12 and open **Network**. Turn on *Preserve log* (in Firefox: *Persist Logs*). Log in as Bob and open his pages. Then save the recording with *Export HAR* (in Firefox: *Save All As HAR*) as `bob.har`.
+3. **Record Alice** the same way in a new private window. While you are Alice, also open the address of Bob's order. A correct site refuses. Save it as `alice.har`.
+4. **Write down what only one of them should see**: `a.json` for Alice and `b.json` for Bob.
+
+   ```json
+   { "markers": ["bob@uni.example", "user-5000", "a-note-only-bob-should-see"] }
+   ```
+
+5. **Compare.** QYTrace only reads the files. It sends nothing.
+
+   ```sh
+   ./qytrace review --har alice.har --access bob.har --markers-a a.json --markers-b b.json --save compare
+   ```
+
+<img src="docs/images/compare.png" width="820" alt="The comparison: Alice received Bob's data from the orders address, rated high">
+
+**HIGH** means that Alice received Bob's data: the shop gives an order to anyone who knows its number. **Medium** means that she asked for something of Bob's and got a success. *Objects both accounts got* may simply be public, so check those by hand. The shop's invoices are missing from the list because it refused to show them to her, as it should.
+
+In the menu: `w`. The recordings hold private data, so keep them out of the repository. [All the details](docs/offline-review.md#compare-two-accounts-idor).
+
+### 8. Scan again and compare
+
+Fix what you found, then run the same command again. QYTrace says what is new and what is gone.
+
+```sh
+./qytrace mute http-missing-security-headers -t example.com -r accepted_risk   # known and accepted
+./qytrace schedule recon-to-vuln --target example.com --every daily --at 08:40 # prints the entry, --install adds it
+```
+
+*Does a scan end with a warning such as `nuclei did only 74% of its checks`?* The site stopped answering, so an empty result does not mean that it is safe. Run it again with a lower `--rate-limit`.
 
 ## Menu
 
@@ -146,11 +284,7 @@ These are part of QYTrace and need no extra program.
 
 **Forgotten addresses** is the check at the end of `deep-recon`. It compares the old addresses that still answer with what the crawl met, and reports the ones no page links to. A backup, log or settings file is a *medium* finding, an old API version beside a newer one is *low*, and other old pages are *info*. It sends nothing.
 
-**Two-account comparison (IDOR)** answers one question: can one user open what belongs to another? You record the same site in a browser with two of your own accounts, and QYTrace compares the two recordings. It sends nothing. [How to use it](#compare-two-accounts-idor).
-
-```sh
-./qytrace review --har alice.har --access bob.har --markers-a alice-ids.json --markers-b bob-ids.json
-```
+**Two-account comparison (IDOR)** answers one question: can one user open what belongs to another? You record the same site in a browser with two of your own accounts, and QYTrace compares the two recordings. It sends nothing. [Step by step](#7-compare-two-accounts).
 
 **Nmap installation** is part of `init` on Windows, macOS and Linux. On Windows it needs no administrator rights.
 
@@ -269,18 +403,9 @@ The certificate check reads a file. It does not connect to the host, test the li
 
 ### Compare two accounts (IDOR)
 
-*New.* Register two ordinary accounts on a site you are allowed to test, record each one's session as a separate HAR, and compare them. QYTrace reports objects that answered **both** accounts. If you list strings that only one account should see, it also reports where the other account received them. It sends no request.
+*New.* `--access` adds a second account's recording and reports what one account got from the other. The [guide](#7-compare-two-accounts) goes through it step by step. The markers are optional: without them you still see the objects that answered **both** accounts.
 
-```sh
-./qytrace review --har ../private/alice.har --access ../private/bob.har \
-  --markers-a ../private/alice-ids.json --markers-b ../private/bob-ids.json --save ../private/idor
-```
-
-```json
-{ "markers": ["bob@uni.example", "user-5000", "a-note-only-bob-should-see"] }
-```
-
-The report shows methods, hosts and paths with ids blanked, never a marker or a body. A shared object may be public, so confirm each finding by hand. See [Compare two accounts](docs/offline-review.md#compare-two-accounts-idor).
+The report shows methods, hosts and paths with ids blanked, never a marker or a body. See [Compare two accounts](docs/offline-review.md#compare-two-accounts-idor) for every rule.
 
 ### Use review in CI
 
