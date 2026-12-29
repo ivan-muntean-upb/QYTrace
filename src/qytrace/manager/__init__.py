@@ -277,7 +277,7 @@ class ToolManager:
                     f"{name} is not installed — run `qytrace init {name}`, which runs `{package.shown}`"
                 )
             raise ToolNotFoundError(
-                f"{name} is a local tool and is not on PATH — install it with your system's package manager"
+                f"{name} is not installed — install it with your system's package manager"
             )
         return ensure_binary(self.settings.tools_dir, name, spec.binary)
 
@@ -315,11 +315,12 @@ class ToolManager:
         return find_package(spec.binary or name, self.mapping)
 
     def source(self, name: str) -> str:
-        """Where ``name`` comes from: its repository, ``nmap.org``, the package manager that
-        installs or installed it, or ``local``."""
+        """Where ``name`` comes from: its repository, the package manager that installs or
+        installed it, ``nmap.org`` for any other Nmap, or ``local`` for a program of the user's."""
         spec = self.spec(name)
         if not spec.is_local:
             return spec.repo
+        own = "nmap.org" if (spec.binary or name) == "nmap" else "local"
         if self.fetchable(name):
             if self._own_nmap(name):
                 return "nmap.org"
@@ -329,8 +330,8 @@ class ToolManager:
             if _with_python(self.binary_path(name)):
                 return "Python"
         except (QYTraceError, OSError):
-            return "local"
-        return "Homebrew" if self.installed_version(name) else "local"
+            return own
+        return "Homebrew" if self.installed_version(name) else own
 
     def fetchable(self, name: str) -> bool:
         """True when QYTrace installs ``name`` itself: a github tool, Nmap on Windows, or a

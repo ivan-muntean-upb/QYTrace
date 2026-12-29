@@ -187,11 +187,11 @@ def test_a_link_is_followed(tmp_path: Path) -> None:
     assert brew_version(tmp_path / "bin" / "nmap") == "7.98"
 
 
-def test_another_copy_on_path_stays_local(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_another_copy_on_path_is_not_called_homebrew_s(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("qytrace.manager.find_in_path", lambda cmd: str(tmp_path / cmd))
     manager = _manager(tmp_path)
 
-    assert _tool_source(manager, "nmap") == "local" and manager.installed_version("nmap") is None
+    assert _tool_source(manager, "nmap") == "nmap.org" and manager.installed_version("nmap") is None
 
 
 def test_brew_gets_its_own_settings_but_no_secrets(monkeypatch: pytest.MonkeyPatch) -> None:

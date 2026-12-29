@@ -136,7 +136,7 @@ on the ports naabu found.
 
 ### Local tools (`source: local`)
 
-`nmap` is a **local** tool: it is taken from `PATH`. When it is missing,
+`nmap` is taken from `PATH`, and its source column says `nmap.org`. When it is missing,
 `qytrace init` installs it:
 
 - Windows: a private copy in `tools_bin\nmap\`, unpacked from the official installer of
@@ -168,8 +168,8 @@ QYTrace depends on, and its source column says `Python`.
 This way any tool already installed (`masscan`, your own script) can be added
 to the registry without a GitHub release. Apart from nmap, `qytrace init`
 skips such tools (the user installs them), and `qytrace status` shows them as `ready` if the binary is
-found in `PATH`, otherwise `not installed`; the source column says `local`, `nmap.org`, or
-`Homebrew` with the version for a copy that Homebrew installed. A
+found in `PATH`, otherwise `not installed`; the source column says `local` for
+them. For nmap it says `nmap.org`, or `Homebrew` with the version for a copy that Homebrew installed. A
 pipeline that needs a missing local tool does not start (code 2) until it is
 installed or the stage is removed.
 

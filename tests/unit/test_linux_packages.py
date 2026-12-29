@@ -175,4 +175,4 @@ class TestCommands:
         with pytest.raises(ToolNotFoundError, match="qytrace init nmap.*sudo apt-get install nmap"):
             manager.binary_path("nmap")
         manager.install("nmap")
-        assert manager.source("nmap") == "local" and manager.install("nmap", force=True).up_to_date
+        assert manager.source("nmap") == "nmap.org" and manager.install("nmap", force=True).up_to_date

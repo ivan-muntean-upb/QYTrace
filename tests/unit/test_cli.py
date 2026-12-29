@@ -2269,7 +2269,9 @@ class TestLocalToolInCli:
         res = runner.invoke(app, ["init", "nmap"])  # a local tool only → nothing to download
 
         assert res.exit_code == 0, res.stdout
-        assert "local tool" in res.stdout and "skipping" in res.stdout
+        # "already installed" where this machine has it, "not installed" where it does not
+        assert "nmap is" in res.stdout and "installed" in res.stdout and "skipping" in res.stdout
+        assert "local tool" not in res.stdout
         assert "Done: 0 tool(s) ready" in res.stdout
 
     def test_status_lists_a_local_tool_found_on_path(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2279,7 +2281,8 @@ class TestLocalToolInCli:
         res = runner.invoke(app, ["status"])
 
         assert res.exit_code == 0, res.stdout
-        assert "nmap" in res.stdout and "local" in res.stdout  # listed, with source "local"
+        row = next(line for line in res.stdout.splitlines() if " nmap " in line)
+        assert "nmap.org" in row and "local" not in row
 
     def test_a_pipeline_needing_an_absent_local_tool_is_blocked(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

@@ -118,7 +118,7 @@ def _details(row: Dependency, *, registered: bool) -> None:
     lookup = ""
     if registered:
         lookup = (
-            "Local program only. No archive is downloaded."
+            "On this computer. No archive is downloaded."
             if "/" not in row.source and row.source != "GitHub"
             else "Checks the project tools folder and install record."
         )

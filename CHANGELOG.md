@@ -47,8 +47,8 @@ the section gets a number and a date, and a GitHub release publishes it to PyPI.
 - On Windows `qytrace init` installs a missing nmap too: a private copy in `tools_bin`,
   unpacked from the official installer with a pinned SHA-256. No administrator is needed,
   and Npcap is not installed.
-- A local tool that Homebrew installed shows `Homebrew` as its source, not `local`, and
-  its version, also in reports.
+- Nmap shows where it comes from, not `local`: `Homebrew` with the version, also in reports,
+  for a copy that Homebrew installed, and `nmap.org` for any other.
 
 ### Fixed
 

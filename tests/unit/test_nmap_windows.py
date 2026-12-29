@@ -136,7 +136,7 @@ def test_a_copy_on_path_is_used_and_left_alone(manager: ToolManager, monkeypatch
 
     assert not manager.fetchable("nmap")
     assert manager.install("nmap", force=True).binary == theirs
-    assert manager.source("nmap") == "local" and _urls(manager) == []
+    assert manager.source("nmap") == "nmap.org" and _urls(manager) == []
 
 
 def test_a_changed_download_is_refused(manager: ToolManager, monkeypatch: pytest.MonkeyPatch, programs: _Programs) -> None:

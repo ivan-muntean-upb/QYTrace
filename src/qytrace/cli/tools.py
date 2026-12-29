@@ -125,9 +125,9 @@ def init_cmd(
     # here has it and PATH has no copy.
     for name in [n for n in requested if manager.spec(n).is_local and not manager.fetchable(n)]:
         if manager.is_installed(name):
-            note = f"{name} is a local tool, found at {manager.binary_path(name)}"
+            note = f"{name} is already installed: {manager.binary_path(name)}"
         else:
-            note = f"{name} is a local tool — install it with your system's package manager"
+            note = f"{name} is not installed — install it with your system's package manager"
         console.print(f"[muted]{escape(note)}; skipping.[/muted]")
     targets, refused = _with_permission(manager, [n for n in requested if manager.fetchable(n)])
     lock_existed = manager.lock_path.exists()
