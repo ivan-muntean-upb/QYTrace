@@ -46,6 +46,7 @@ from qytrace.manager.lock import (
 )
 from qytrace.manager.nmap_windows import VERSION as WINDOWS_NMAP
 from qytrace.manager.nmap_windows import WindowsNmap
+from qytrace.manager.package_db import package_version
 from qytrace.manager.platform_map import Mapping, asset_patterns, get_target
 from qytrace.manager.registry import ToolRegistry, ToolSpec, load_registry
 from qytrace.manager.verify import ensure_binary, find_beside_python, find_in_path
@@ -327,11 +328,12 @@ class ToolManager:
             package = self.system_package(name)
             return "Homebrew" if package is None else package.program
         try:
-            if _with_python(self.binary_path(name)):
+            binary = self.binary_path(name)
+            if _with_python(binary):
                 return "Python"
+            return "Homebrew" if brew_version(binary) else own
         except (QYTraceError, OSError):
             return own
-        return "Homebrew" if self.installed_version(name) else own
 
     def fetchable(self, name: str) -> bool:
         """True when QYTrace installs ``name`` itself: a github tool, Nmap on Windows, or a
@@ -359,12 +361,16 @@ class ToolManager:
 
     def installed_version(self, name: str) -> str | None:
         """The version of the copy in use: the one recorded when QYTrace installed it, or
-        for a local tool the one Homebrew or Python's package manager did. ``None`` when unknown."""
+        for a local tool the one its package manager did (Homebrew, the Linux distribution's
+        or Python's). ``None`` when unknown."""
         spec = self.registry.get(name)
         if spec is not None and spec.is_local and not self.fetchable(name):
             try:
                 binary = self.binary_path(name)
-                return _python_version(name) if _with_python(binary) else brew_version(binary)
+                if _with_python(binary):
+                    return _python_version(name)
+                version = brew_version(binary)
+                return package_version(binary) if version is None and self.mapping.os_name == "linux" else version
             except (QYTraceError, OSError):
                 return None
         return (self.install_state(name) or {}).get("version")

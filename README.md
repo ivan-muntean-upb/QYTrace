@@ -329,7 +329,7 @@ The panel separates external utilities, system programs and Python packages. It 
 
 ### Sources and package formats
 
-- **nmap.org** is the source of Nmap. QYTrace uses the copy you already have, and `./qytrace init` installs a missing one. On Windows it unpacks a private copy from nmap.org's installer, with no administrator rights needed. On macOS it uses [Homebrew](https://brew.sh). On Linux it uses the distribution's package manager, where `sudo` may ask for your password. A copy that Homebrew installed is listed as **Homebrew**, with its version.
+- **nmap.org** is the source of Nmap. QYTrace uses the copy you already have, and `./qytrace init` installs a missing one. On Windows it unpacks a private copy from nmap.org's installer, with no administrator rights needed. On macOS it uses [Homebrew](https://brew.sh). On Linux it uses the distribution's package manager, where `sudo` may ask for your password. A copy that Homebrew installed is listed as **Homebrew**. The version is shown when Homebrew or the Linux distribution installed it.
 - **Local** marks a program of your own that you added to `registry.yaml`. QYTrace looks for it at its configured path or on PATH and never downloads it.
 - **GitHub** means QYTrace checks the workspace copy under `tools_bin/`. The tool lock records platform-specific release files and their checksums.
 - **System** includes the Python interpreter, uv and applicable companion programs such as Chromium. **Python packages** shows direct runtime dependencies.

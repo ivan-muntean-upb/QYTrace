@@ -49,6 +49,8 @@ the section gets a number and a date, and a GitHub release publishes it to PyPI.
   and Npcap is not installed.
 - Nmap shows where it comes from, not `local`: `Homebrew` with the version, also in reports,
   for a copy that Homebrew installed, and `nmap.org` for any other.
+- On Linux, Nmap's version is shown too, also in reports. It is read from the distribution's
+  package database (apt, dnf, pacman, apk), so listing the tools still runs nothing.
 
 ### Fixed
 
